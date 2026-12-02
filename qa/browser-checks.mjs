@@ -47,7 +47,7 @@ async function checkBlockedDesktopUI(){
       await route.fulfill({status:503,json:{code:'DESKTOP_BLOCKED_BY_POLICY'}});
     });
     await blockedPage.goto(url);await waitState(blockedPage,'BLOCKED');
-    check(await blockedPage.getByText('BLOCKED — desktop connection not verified',{exact:true}).isVisible(),'Visible BLOCKED device state');
+    check(await blockedPage.locator('.device-status li',{hasText:'Desktop'}).filter({hasText:'Blocked'}).isVisible(),'Visible BLOCKED device state');
     check(await blockedPage.getByText('Cloudflare Access login and gateway status are available. Remote viewing, input and clipboard are disabled.',{exact:true}).isVisible(),'Truthful BLOCKED capability explanation');
     const prepare=blockedPage.getByRole('button',{name:'Prepare connection',exact:true});
     check(await prepare.isVisible()&&await prepare.isDisabled(),'BLOCKED Prepare connection disabled');
@@ -377,7 +377,7 @@ try{
   await new Promise(resolve=>setTimeout(resolve,61000));
   await checkMobileWorkspace();
   await page.goto(url);await waitState(page,'READY');await page.waitForFunction(()=>navigator.serviceWorker.controller);
-  check(await page.getByText('Gateway reachable — desktop not tested',{exact:true}).isVisible(),'Truthful readiness');
+  check(await page.locator('.device-status li',{hasText:'Gateway'}).filter({hasText:'Reachable'}).isVisible()&&await page.locator('.device-status li',{hasText:'Desktop'}).filter({hasText:'Not tested'}).isVisible(),'Truthful readiness: gateway reachable, desktop not tested');
   check(!await page.locator('#updateBanner').isVisible(),'Initial install must not produce update prompt');pass('Signed bootstrap, truthful readiness and clean first worker activation');
   await page.screenshot({path:'output/playwright/production-fixture-desktop.png',fullPage:true});
   await connect(page);for(const viewport of [{width:390,height:850},{width:850,height:390},{width:862,height:844},{width:1440,height:1000}]){await page.setViewportSize(viewport);check(await page.evaluate(()=>document.documentElement.scrollHeight<=innerHeight+1),'Workspace fits viewport');check(await page.locator('#moreBtn').isVisible(),'Visible controls entry');}pass('Workspace fits mobile portrait/landscape and desktop without page overflow');await page.locator('.capture').focus();await page.keyboard.down('Control');

@@ -69,9 +69,9 @@ export class RemoteInput {
       // Windows · Left Alt → Command: the browser fires no paste event for Alt+V, so the local text is read once from this key press.
       if(this.onPasteText&&this.active()&&this.leftAltCommand()&&e.code==='KeyV'&&e.altKey&&!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&!e.repeat&&!this.altGraph&&!this.pasteHold) {
         e.stopImmediatePropagation();e.preventDefault();this.pasteKeyHeld=true;
-        const hold={timer:this.schedule(()=>this.settlePaste('',hold),CLIPBOARD_READ_WAIT_MS)};this.pasteHold=hold;
+        const hold={timer:this.schedule(()=>this.abortPaste(hold,'TimeoutError'),CLIPBOARD_READ_WAIT_MS)};this.pasteHold=hold;
         let read;try{read=Promise.resolve(this.readClipboard());}catch(error){read=Promise.reject(error);}
-        read.then(text=>this.settlePaste(typeof text==='string'?text:'',hold),()=>this.settlePaste('',hold));return;
+        read.then(text=>this.settlePaste(typeof text==='string'?text:'',hold),error=>this.abortPaste(hold,typeof error?.name==='string'?error.name:'Error'));return;
       }
       // Keep a usable browser keyboard escape, without forwarding a half-owned chord.
       if(e.code==='Escape' && e.shiftKey){e.stopImmediatePropagation();e.preventDefault();this.pause();surface.blur();}
@@ -272,6 +272,12 @@ export class RemoteInput {
   leftAltCommand(){return this.keys.profile==='windows-alt-command'&&this.leftAltPhysical;}
   /** True while the user is holding the key that acts as Command on the Mac. */
   commandHeld(){return this.metaHeld||this.leftAltCommand();}
+  /** Left Alt+V could not read this computer's clipboard (refused, unfocused or slow): say so and paste nothing, never the Mac's old text. */
+  abortPaste(hold,reason){
+    if(this.pasteHold!==hold)return;
+    this.pasteHold=null;this.cancel(hold.timer);
+    this.onPause(t(reason==='NotAllowedError'?'input.clipboardReadDenied':'input.clipboardReadFailed',{reason}));
+  }
   /** Ends a held Command+V: send the local text first (when there is any), then the V that pastes it. Nothing is queued or replayed. */
   settlePaste(text,expected=this.pasteHold){
     const hold=this.pasteHold;if(!hold||hold!==expected)return;

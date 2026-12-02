@@ -178,7 +178,7 @@ test('Only a plain Command+V is intercepted, and only when automatic paste is en
   assert.equal(off.timers.size,0);assert.deepEqual(off.reachedGuacamole,['MetaLeft','KeyV'],'the VNC path is unchanged');
 });
 
-function altPasteFixture(readClipboard,onPasteText=async()=>{}) {
+function altPasteFixture(readClipboard,onPasteText=async()=>{},notes=[]) {
   const f=pasteFixture(onPasteText);f.input.dispose();
   globalThis.window=new EventTarget();const surface=new EventTarget();globalThis.document=new EventTarget();document.hidden=false;document.activeElement=surface;surface.blur=()=>{};surface.focus=()=>{};
   class Keyboard{reset(){}}
@@ -186,7 +186,7 @@ function altPasteFixture(readClipboard,onPasteText=async()=>{}) {
   class Mouse{static State=State;onEach(){}}Mouse.Touchpad=Mouse;
   const transitions=[],timers=new Map();let timerId=0;
   const input=new RemoteInput({surface,client:{sendKeyEvent:(down,key)=>transitions.push([key,down]),sendMouseState:()=>{}},Guacamole:{Keyboard,Mouse},profile:'windows-alt-command',keysyms,
-    onPause:()=>{},onFailure:error=>{throw new Error(error);},onPasteText,readClipboard,
+    onPause:message=>notes.push(message),onFailure:error=>{throw new Error(error);},onPasteText,readClipboard,
     schedule:fn=>{timers.set(++timerId,fn);return timerId;},cancel:id=>timers.delete(id)});
   input.start('control');input.enabled=true;
   const reachedGuacamole=[];surface.addEventListener('keydown',e=>reachedGuacamole.push(e.code));
@@ -202,14 +202,17 @@ test('Windows Left Alt → Command: Left Alt+V reads the local clipboard once, s
   await f.settle();assert.equal(reads,1);assert.deepEqual(sent,['from windows 你好']);
   await f.settle();assert.deepEqual(f.transitions,[[118,1],[118,0]]);assert.equal(f.timers.size,0);
 });
-test('Left Alt+V falls back to a plain Command+V when the read is refused, and only once if the timer already fired',async()=>{
-  const sent=[];const f=altPasteFixture(async()=>{throw new Error('NotAllowedError');},async text=>{sent.push(text);});
-  f.key('keydown','AltLeft','Alt',{altKey:true});f.key('keydown','KeyV','v',{altKey:true});await f.settle();
-  assert.deepEqual(sent,[]);assert.deepEqual(f.transitions,[[118,1],[118,0]]);
-  let resolve;const g=altPasteFixture(()=>new Promise(r=>{resolve=r;}),async text=>{sent.push(text);});
-  g.key('keydown','AltLeft','Alt',{altKey:true});g.key('keydown','KeyV','v',{altKey:true});g.runTimers();
-  assert.deepEqual(g.transitions,[[118,1],[118,0]]);resolve('late');await g.settle();await g.settle();
-  assert.deepEqual(g.transitions,[[118,1],[118,0]],'a late read never pastes twice');assert.deepEqual(sent,[]);
+test('Left Alt+V pastes nothing and says why when the local clipboard cannot be read, and a late read is ignored',async()=>{
+  const sent=[],notes=[];
+  const refused=altPasteFixture(async()=>{throw Object.assign(new Error('denied'),{name:'NotAllowedError'});},async text=>{sent.push(text);},notes);
+  refused.key('keydown','AltLeft','Alt',{altKey:true});refused.key('keydown','KeyV','v',{altKey:true});await refused.settle();
+  assert.deepEqual(sent,[]);assert.deepEqual(refused.transitions.filter(([key])=>key===118),[],'the Mac is not pasted with its old clipboard');
+  assert.match(notes.at(-1),/Allow/i,'the refusal is explained');
+  let resolve;const late=altPasteFixture(()=>new Promise(r=>{resolve=r;}),async text=>{sent.push(text);},notes);
+  late.key('keydown','AltLeft','Alt',{altKey:true});late.key('keydown','KeyV','v',{altKey:true});late.runTimers();
+  assert.deepEqual(late.transitions.filter(([key])=>key===118),[]);assert.match(notes.at(-1),/clipboard/i);
+  resolve('late');await late.settle();await late.settle();
+  assert.deepEqual(late.transitions.filter(([key])=>key===118),[],'a late read never pastes');assert.deepEqual(sent,[]);
 });
 test('Alt+V is not intercepted for Right Alt, AltGr, or other profiles, so Control and Option semantics stay',()=>{
   const f=altPasteFixture(async()=>'x');

@@ -72,6 +72,14 @@ try {
   const diagnostics=await page.evaluate(()=>fetch('/api/diagnostics').then(r=>r.json()));
   check(JSON.stringify(diagnostics.backends)==='["vnc","agent"]'&&!JSON.stringify(diagnostics).includes('5960'),'Gateway advertises backends without agent details');
   pass('Engine selector, defaults, backend-specific picture mode text and capability advertisement');
+  // Ctrl stays Control in Windows · native, so the launcher warns (and offers the fix) while the clipboard is enabled.
+  await page.locator('#profile').selectOption('windows-native');check(await page.locator('#ctrlPasteWarning').isHidden(),'No warning while the clipboard is off');
+  await page.locator('#clipboardConsent').check();check(await page.locator('#ctrlPasteWarning').isVisible(),'Warning shown for Windows · native with the clipboard on');
+  await page.screenshot({path:'output/playwright/agent-launcher-warning.png',fullPage:true});
+  await page.locator('#useAltCommand').click();
+  check(await page.locator('#profile').inputValue()==='windows-alt-command'&&await page.locator('#ctrlPasteWarning').isHidden(),'One click switches to Left Alt → Command and clears the warning');
+  await page.locator('#profile').selectOption('mac-native');await page.locator('#clipboardConsent').uncheck();
+  pass('Launcher warns that Ctrl+C / Ctrl+V do not reach the Mac clipboard in Windows · native and offers Left Alt → Command');
 
   // ---- connect, decode, draw -----------------------------------------------------------------------------------------
   await startSession({clipboard:true});await waitState('CONNECTED');
@@ -142,6 +150,20 @@ try {
   await page.locator('#surface canvas').click({position:{x:120,y:120}});
   await until(async()=>await page.evaluate(()=>navigator.clipboard.readText())==='from-mac 你好 2','the next click finishes the refused copy');
   pass('Text copied on the Mac is mirrored to the local clipboard; a refused write is finished by the next gesture');
+
+  // ---- this computer → Mac: copied text is sent when the user returns to the window (right-click Paste on the Mac) ----------
+  const syncMark=received().length;
+  await page.evaluate(()=>navigator.clipboard.writeText('copied-on-windows 你好 7'));
+  await page.waitForTimeout(500);
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await until(()=>received().slice(syncMark).some(m=>m.t==='clip'&&m.text==='copied-on-windows 你好 7'),'text copied on this computer reaches the Mac when the window regains focus');
+  await page.waitForTimeout(500);await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await page.waitForTimeout(400);
+  check(received().slice(syncMark).filter(m=>m.t==='clip'&&m.text==='copied-on-windows 你好 7').length===1,'The same text is sent only once');
+  pageSocket.send(JSON.stringify({t:'clip',text:'mac-copy-9'}));
+  await until(async()=>await page.evaluate(()=>navigator.clipboard.readText())==='mac-copy-9','Mac text still reaches this computer');
+  await page.waitForTimeout(500);await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await page.waitForTimeout(400);
+  check(received().slice(syncMark).every(m=>m.t!=='clip'||m.text!=='mac-copy-9'),'Text that came from the Mac is not sent back');
+  pass('Text copied on this computer is sent to the Mac once when the window regains focus, and Mac text is not echoed back');
 
   // ---- release on end --------------------------------------------------------------------------------------------------
   const endMark=received().length;await endSession();

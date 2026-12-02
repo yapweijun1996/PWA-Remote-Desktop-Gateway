@@ -9,6 +9,7 @@ import {NetworkHealth,connectionAssessment} from './connection-health.mjs';
 import {setupSoftKeyboard} from './soft-keyboard.mjs';
 import {setupMobileControls} from './mobile-controls.mjs';
 import {ClipboardMirror} from './clipboard-mirror.mjs';
+import {LocalClipboardSync} from './clipboard-sync.mjs';
 
 const $=id=>document.getElementById(id),api=new GatewayAPI();
 let adapter=null,desktopIntentId=null,recoveryIntentId=null,device=null,diag=null,nodeId='',epoch=0,busy=false,update=null,updateSetup=false;
@@ -97,8 +98,10 @@ function loadDisplayQuality(){
 function rememberDisplayQuality(){try{localStorage.setItem(`rdg:quality:${nodeId}`,$('displayQuality').value);}catch{}}
 function pruneMessages(){for(const node of messages.keys())if(!node.isConnected)messages.delete(node);}
 function setMessage(id,key,params={}){const node=typeof id==='string'?$(id):id;if(!node)return;messages.set(node,{key,params});node.textContent=t(key,typeof params==='function'?params():params);}
-function state(value,message,params={}){const known=Object.hasOwn(TRANSLATIONS.en,'status.'+value)?value:'ERROR';$('status').dataset.state=known;setMessage('status','status.'+known);setMessage('notice',message??'status.'+known,params);}
-function syncConnectButton(){$('connect').disabled=busy||!device||!$('consent').checked||diag?.desktopEnabled===false;}
+function state(value,message,params={}){const known=Object.hasOwn(TRANSLATIONS.en,'status.'+value)?value:'ERROR';$('status').dataset.state=known;setMessage('status','status.'+known);
+  // The top bar already shows the state word; the notice explains what to do next instead of repeating it.
+  setMessage('notice',message??(known==='READY'?(ownerSetup()?'notice.ownerReady':'notice.ready'):'status.'+known),params);}
+function syncConnectButton(){$('connect').disabled=busy||!device||!$('consent').checked||diag?.desktopEnabled===false;$('connectHint').hidden=$('consent').checked;}
 
 let versionMetadata={current:release,target:null};
 function renderVersion(metadata){
@@ -142,7 +145,7 @@ function clearPrivate(){
   clearCredentialInput();desktopIntentId=null;recoveryIntentId=null;$('recoverConnection').hidden=true;diag=null;$('credentialSetup').hidden=true;$('changeCredential').hidden=true;
   messages.delete($('credentialStatus'));$('credentialStatus').textContent='';$('trustedDevicesBtn').hidden=true;$('workspaceTrustedDevices').hidden=true;$('trustedDevicesList').replaceChildren();messages.delete($('trustedDevicesStatus'));$('trustedDevicesStatus').textContent='';
   workspaceLayout(false);
-  adapter?.disconnect();adapter=null;device=null;$('localText').value='';$('remoteText').value='';clipboardMirror.clear();setMessage('clipboardStatus','app.clipboardStatus.clipboard_cleared');
+  adapter?.disconnect();adapter=null;device=null;$('localText').value='';$('remoteText').value='';clearClipboardBridges();setMessage('clipboardStatus','app.clipboardStatus.clipboard_cleared');
   $('surface').replaceChildren();$('deviceList').replaceChildren();messages.delete($('diagnostics'));$('diagnostics').textContent='';$('history').replaceChildren();
   for(const d of document.querySelectorAll('dialog[open]'))d.close();
   $('workspace').hidden=true;$('launcher').hidden=false;$('prepare').hidden=true;pruneMessages();renderBackend();
@@ -153,9 +156,11 @@ function trustedLoginRequired(error){
   state('AUTH_REQUIRED','app.notice.sign_in_to_trust_this_browser');$('reauth').hidden=false;return true;
 }
 function rememberProfile(){try{localStorage.setItem(`rdg:profile:${nodeId}:${platform}`,$('profile').value);}catch{}}
-function loadProfile(){let p=platform==='mac'?'mac-native':'windows-native';try{const stored=localStorage.getItem(`rdg:profile:${nodeId}:${platform}`);if(['mac-native','windows-native','windows-alt-command'].includes(stored))p=stored;}catch{}$('profile').value=p;$('liveProfile').value=p;updateProfileHelp();loadDisplayQuality();}
+function loadProfile(){let p=platform==='mac'?'mac-native':'windows-native';try{const stored=localStorage.getItem(`rdg:profile:${nodeId}:${platform}`);if(['mac-native','windows-native','windows-alt-command'].includes(stored))p=stored;}catch{}$('profile').value=p;$('liveProfile').value=p;updateProfileHelp();updateCtrlPasteWarning();loadDisplayQuality();}
 function ownerSetup(){return diag?.desktopPolicy==='OWNER_SETUP';}
 function credentialSetupAllowed(){return ownerSetup()&&diag?.credentialSetupEnabled===true;}
+/** Ctrl stays Control in the native Windows profile, so copy/paste shortcuts would silently do nothing on the Mac: say so while the clipboard is enabled. */
+function updateCtrlPasteWarning(){$('ctrlPasteWarning').hidden=!($('clipboardConsent').checked&&$('profile').value==='windows-native'&&$('mode').value==='control');}
 function updateProfileHelp(){
   const semantics=t($('profile').value==='windows-alt-command'?'profile.altHelp':'profile.nativeHelp');
   $('profileHelp').textContent=(ownerSetup()?t('profile.standard'):'')+semantics;
@@ -217,6 +222,42 @@ async function revokeTrustedDevice(entry,button){
     await loadTrustedDevices();
   }catch(error){if(request===epoch&&!trustedLoginRequired(error)){button.disabled=false;setMessage('trustedDevicesStatus','app.trustedDevicesStatus.the_trusted_device_could_not_be');}}
 }
+const STATUS_ICONS=Object.freeze({
+  ok:'<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>',
+  warn:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2.5 20h19z"/><path d="M12 10v4m0 3h.01"/></svg>',
+  unknown:'<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7m0 3h.01"/></svg>'});
+/** Two separate facts: whether the gateway answers, and whether a desktop session has been verified (never assumed). */
+function deviceStatus(item,{blocked,needsCredential}){
+  const list=document.createElement('ul');list.className='device-status';
+  const row=(labelKey,stateKey,tone)=>{
+    const li=document.createElement('li');li.dataset.tone=tone;
+    const icon=document.createElement('span');icon.className='status-icon';icon.innerHTML=STATUS_ICONS[tone];   // constant SVG, no data
+    const label=document.createElement('span');label.className='status-label';setMessage(label,labelKey);
+    const value=document.createElement('strong');setMessage(value,stateKey);
+    li.append(icon,label,value);list.append(li);
+  };
+  if(item.kind==='local'){
+    row('device.gateway','device.state.reachable','ok');
+    row('device.desktop',needsCredential?'device.state.passwordNeeded':blocked?'device.state.blocked':'device.state.notTested',needsCredential||blocked?'warn':'unknown');
+  }else{row('device.gateway','device.state.unknown','unknown');row('device.desktop','device.state.unknown','unknown');}
+  return list;
+}
+function deviceEngines(){
+  const names=(diag?.backends??['vnc']).filter(name=>name==='agent'||name==='vnc');if(!names.length)return null;
+  const line=document.createElement('p');line.className='device-engines';
+  const label=document.createElement('span');setMessage(label,'device.engines');line.append(label,': ');
+  names.forEach((name,index)=>{if(index)line.append(' · ');const item=document.createElement('span');setMessage(item,'device.engine.'+name);line.append(item);});
+  return line;
+}
+// Text copied on this computer is sent to the Mac when the user returns to this window, so a right-click Paste on the Mac finds it.
+const clipboardSync=new LocalClipboardSync({read:()=>navigator.clipboard.readText(),focusTarget:window,visibilityTarget:document,visible:()=>document.visibilityState==='visible',
+  send:async text=>{if(!adapter)throw new Error('CLIPBOARD_UNAVAILABLE');await adapter.sendClipboard(text);},
+  onStatus:(status,reason)=>{
+    if(status==='sent')setMessage('clipboardStatus','clipboard.autoSent');
+    else if(status==='denied'){setMessage('clipboardStatus','clipboard.syncDenied');$('inputStatus').textContent=t('clipboard.syncDenied');$('inputStatus').title=$('inputStatus').textContent;}
+    else setMessage('clipboardStatus','clipboard.unavailable',{reason});
+  }});
+function clearClipboardBridges(){clipboardMirror.clear();clipboardSync.stop();}
 async function initialize(){
   const request=++epoch;busy=true;clearPrivate();state(navigator.onLine?'AUTH_CHECK':'OFFLINE');$('reauth').hidden=true;
   try {
@@ -228,8 +269,9 @@ async function initialize(){
       const title=document.createElement('h2');title.textContent=item.label;article.append(title);
       const blocked=item.kind==='local'&&(item.desktopEnabled===false||item.status==='BLOCKED');
       const needsCredential=credentialSetupAllowed()&&diag.credentialConfigured!==true;
-      const info=document.createElement('p');setMessage(info,item.kind==='local'?(needsCredential?'device.passwordNeeded':blocked?'device.blocked':'device.reachable'):'device.unknown');article.append(info);
+      article.append(deviceStatus(item,{blocked,needsCredential}));
       if(item.kind==='local'){
+        const engines=deviceEngines();if(engines)article.append(engines);
         const time=document.createElement('small');setMessage(time,'device.checked',()=>({date:formatDate(item.checkedAt)}));article.append(time);
         const button=document.createElement('button');setMessage(button,'actions.prepare');button.className='primary';button.disabled=blocked;
         if(blocked){button.dataset.i18nTitle=needsCredential?'device.blockedPasswordTitle':desktopBlockedMessage;button.title=t(button.dataset.i18nTitle);const reason=document.createElement('p');setMessage(reason,needsCredential?'device.blockedPassword':'device.blockedReason');article.append(reason);}
@@ -252,7 +294,7 @@ async function end(reason='READY',message){
   clearNetworkMeasurements();
   softKeyboard.close();
   const intentId=desktopIntentId;desktopIntentId=null;const request=++epoch;busy=true;
-  clearCredentialInput();adapter?.disconnect();adapter=null;$('surface').replaceChildren();$('localText').value='';$('remoteText').value='';clipboardMirror.clear();
+  clearCredentialInput();adapter?.disconnect();adapter=null;$('surface').replaceChildren();$('localText').value='';$('remoteText').value='';clearClipboardBridges();
   for(const d of document.querySelectorAll('dialog[open]'))d.close();
   setMessage('clipboardStatus','clipboard.cleared');
   messages.delete($('diagnostics'));$('diagnostics').textContent='';$('history').replaceChildren();pruneMessages();
@@ -301,9 +343,9 @@ async function connect(){
     rememberProfile();updateWorkspaceIdentity();
     $('liveProfile').value=$('profile').value;workspaceLayout(true);
     const connectingAdapter=new (engine==='agent'?AgentAdapter:DesktopAdapter)({surface:$('surface'),profile:$('profile').value,keysyms:diag.keysyms,clipboard,scrollSpeed:$('scrollSpeed').value,
-      onReady:capabilities=>{if(request!==epoch||adapter!==connectingAdapter)return;applyCapabilities(capabilities);adapter.input?.setTouchMode(touchMode);},
+      onReady:capabilities=>{if(request!==epoch||adapter!==connectingAdapter)return;applyCapabilities(capabilities);if(capabilities.clipboard&&connectingAdapter.backend==='agent'&&navigator.clipboard?.readText)clipboardSync.start();adapter.input?.setTouchMode(touchMode);},
       onState:value=>{if(request!==epoch||adapter!==connectingAdapter)return;state(value);if(value==='CONNECTED'){adapter.input?.setTouchMode(touchMode);busy=false;syncConnectButton();}},onFailure:reason=>{if(request===epoch&&adapter===connectingAdapter)void end(reason,'connection.'+reason);},onInput:message=>{if(request!==epoch||adapter!==connectingAdapter)return;$('inputStatus').textContent=message;$('inputStatus').title=message;for(const b of document.querySelectorAll('[aria-pressed]'))b.setAttribute('aria-pressed','false');},
-      onClipboard:text=>{if(request!==epoch||adapter!==connectingAdapter)return;$('remoteText').value=text;setMessage('clipboardStatus','app.clipboardStatus.received_text_held_in_memory_copy');
+      onClipboard:text=>{if(request!==epoch||adapter!==connectingAdapter)return;clipboardSync.noteKnown(text);$('remoteText').value=text;setMessage('clipboardStatus','app.clipboardStatus.received_text_held_in_memory_copy');
         // Host agent: text copied on the Mac is also copied here. A browser refusal (no focus or gesture) is retried by ClipboardMirror; the Copy button remains.
         if(connectingAdapter.backend==='agent'&&navigator.clipboard?.writeText)clipboardMirror.offer(text);}});
     adapter=connectingAdapter;adapter.connect(intent.intentId,$('mode').value);renderBackend();
@@ -375,7 +417,9 @@ $('measureNetwork').onclick=measureNetwork;
 $('liveNetwork').onchange=()=>{nextNetworkProbe=performance.now()+5000;if($('liveNetwork').checked)void measureNetwork();else cancelNetworkProbe();};
 $('workspaceProfileBtn').onclick=()=>dialog('keysDialog');
 $('backend').onchange=()=>{rememberBackend();renderBackend();};
-$('profile').onchange=()=>{rememberProfile();updateProfileHelp();};
+$('profile').onchange=()=>{rememberProfile();updateProfileHelp();updateCtrlPasteWarning();};
+$('clipboardConsent').addEventListener('change',updateCtrlPasteWarning);$('mode').addEventListener('change',updateCtrlPasteWarning);
+$('useAltCommand').onclick=()=>{$('profile').value='windows-alt-command';$('profile').onchange();$('profile').focus();};
 $('liveProfile').onchange=()=>{softKeyboard.close();adapter?.input?.setProfile($('liveProfile').value);$('profile').value=$('liveProfile').value;rememberProfile();updateProfileHelp();updateWorkspaceIdentity();softKeyboard.refresh();};
 $('scale').onchange=()=>adapter?.fit($('scale').value);$('scrollSpeed').onchange=()=>adapter?.input?.setScrollSpeed($('scrollSpeed').value);$('commandKey').onchange=()=>adapter?.input?.setCommandKey($('commandKey').value);
 window.addEventListener('resize',()=>{if(!controls.mobile()&&!document.body.classList.contains('soft-keyboard-open'))adapter?.input?.pause();adapter?.resize?.();});
