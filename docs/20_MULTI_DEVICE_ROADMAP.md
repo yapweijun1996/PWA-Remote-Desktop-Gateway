@@ -41,8 +41,20 @@ agent   ──wss /agent/*──▶ same hostname ──(service token or gatewa
 
 ## RDG Agent (the only software on a controlled computer)
 - One lightweight program per OS, named **RDG Agent**: macOS (extends the existing `agent/macos`), Windows and Linux.
-- It does four things only: pair once with a code, keep an outbound `wss` connection to the gateway, capture the screen, inject keyboard/mouse (plus consented plain-text clipboard) using the doc 19 message set.
-- It opens **no inbound port**, includes no VPN and no `cloudflared`, and runs no shell or file-transfer feature.
+- Background responsibilities (owner list, 2026-12-02):
+
+| Responsibility | Design |
+| --- | --- |
+| Screen Capture | Per-OS capture (macOS ScreenCaptureKit exists; Windows and Linux new), H.264 per doc 19 |
+| Remote Input | Mouse, keyboard and consented plain-text clipboard using the doc 19 message set; releases all keys on disconnect |
+| Secure tunnel | Outbound `wss` to the central gateway through the single hostname. **Not** a per-machine `cloudflared` on the shared Tunnel (see D7) |
+| Device Registration | One-time pairing code, local key pair, public key stored in the registry |
+| Heartbeat | Signed periodic report; the server derives status, a missed heartbeat becomes `UNKNOWN`/`OFFLINE`, never a fabricated `ONLINE` |
+| Auto Start | launchd (macOS), Windows service, systemd (Linux) |
+| Auto Reconnect | Exponential backoff with jitter; no replay of queued input after reconnect |
+| Permission Management | Local, agent-side: view-only vs control, clipboard on/off, a pause switch and an indicator while a session is active; OS permissions (Screen Recording, Accessibility) are surfaced, and the server can only narrow, never widen, what the local owner allows |
+
+- It opens **no inbound port**, includes no VPN, and runs no shell or file-transfer feature.
 - It starts at boot (launchd / Windows service / systemd) and reconnects with backoff; it holds its device private key in an OS-protected or 0600 file and never logs input, clipboard, screens or tokens.
 - Uninstall or **Revoke** in the dashboard removes the device; a revoked agent is refused on next connect and live sessions are closed.
 - "Lightweight" is a target, not a claim: CPU, memory and bandwidth budgets are measured in M1/M3/M4 and recorded before any number is advertised.
@@ -74,6 +86,7 @@ Any gate that needs hardware or accounts we do not have is reported as BLOCKED, 
 - **D3** Agent authentication on `/agent/*`: Access Service Token vs. gateway-verified device key behind a path bypass.
 - **D4** Concurrent controllers per device and per user.
 - **D5** Installer signing: Apple Developer ID and Windows code-signing certificate (cost and account ownership).
+- **D7** "Cloudflared in the Agent": if each computer ran its own `cloudflared` with the shared Tunnel, Cloudflare would treat them as replicas and could route "open Mac mini" to another machine. Allowed shapes: (a) Agent embeds an outbound `wss` client to the gateway (recommended, matches this document); (b) one Tunnel and one hostname per device, which breaks the single-domain goal; (c) Cloudflare private-network routing with WARP on the controller, which breaks "nothing to install on the controller". Choose before M1.
 - **D6** Enrollment scope: personal devices only, or any company device (AGENTS.md currently does not authorize company-device enrollment).
 
 ## Known risks
