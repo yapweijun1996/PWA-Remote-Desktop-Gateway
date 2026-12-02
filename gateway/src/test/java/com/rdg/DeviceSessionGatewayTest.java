@@ -154,7 +154,7 @@ class DeviceSessionGatewayTest {
         boolean capped=false;
         for(int i=0;i<DeviceRegistry.MAX_GLOBAL_ATTEMPTS+5&&!capped;i++)capped=agentPost("/agent/pair",good,"Cf-Connecting-Ip","192.0.2."+(i%250+1)).statusCode()==429;
         assertTrue(capped,"global cap");
-        assertTrue(registry.list(c.ownerSubject()).isEmpty());
+        assertEquals(0,Config.JSON.readTree(call("GET","/api/registry/devices",null).body()).size());
     }
 
     @Test void deviceSocketRefusesBrowsersWrongKeysAndUnknownDevices() throws Exception {

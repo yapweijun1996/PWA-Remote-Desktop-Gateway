@@ -9,6 +9,11 @@ var origins = Set<String>()
 var settings = StreamSettings()
 var initTokenOnly = false
 var requestPermissions = false
+// Multi-device mode (docs/20): dial out to a gateway instead of listening. Never both.
+var gateway: URL?
+var devicePath = DeviceIdentity.defaultPath()
+var pairing = false
+var dial = false
 var arguments = CommandLine.arguments.dropFirst().makeIterator()
 while let argument = arguments.next() {
     switch argument {
@@ -23,6 +28,10 @@ while let argument = arguments.next() {
     case "--encoder-order": settings.encoderBeforeCapture = (arguments.next() == "before")
     case "--create-timeout": settings.encoderTimeout = TimeInterval(arguments.next() ?? "") ?? settings.encoderTimeout
     case "--init-token": initTokenOnly = true
+    case "--gateway": gateway = URL(string: arguments.next() ?? "")
+    case "--device-file": devicePath = arguments.next() ?? devicePath
+    case "--pair": pairing = true   // the one-time code is read from standard input, never from the command line
+    case "--dial": dial = true
     case "--request-permissions": requestPermissions = true
     default: log("unknown argument refused"); exit(2)
     }
@@ -34,6 +43,26 @@ if requestPermissions {
     let accessibility = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
     log("screen recording permitted: \(screen); accessibility permitted: \(accessibility)")
     exit(0)
+}
+if pairing {
+    guard let gateway, DeviceIdentity.allowedGateway(gateway) else { log("pairing refused: a valid --gateway is required"); exit(2) }
+    FileHandle.standardError.write(Data("rdg-agent: enter the pairing code: ".utf8))
+    let code = (readLine() ?? "").trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+    let ok = DeviceIdentity.pair(gateway: gateway, code: code, path: devicePath)
+    log(ok ? "paired; device identity stored (contents not shown)" : "pairing refused")
+    exit(ok ? 0 : 1)
+}
+if dial {
+    do {
+        let dialer = Dialer(identity: try DeviceIdentity.load(from: devicePath), settings: settings)
+        dialer.start()
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        app.run()
+    } catch {
+        log("startup refused: no usable device identity (pair first)")
+        exit(1)
+    }
 }
 do {
     try Token.createIfAbsent(at: tokenPath)

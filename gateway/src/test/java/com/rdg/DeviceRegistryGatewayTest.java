@@ -49,7 +49,7 @@ class DeviceRegistryGatewayTest {
         assertEquals(401,request("GET","/api/registry/devices",null,null,cookie,null,null).statusCode());
         assertEquals(403,request("GET","/api/registry/devices",null,wrongOwner,cookie,null,null).statusCode());
         assertEquals(403,request("DELETE","/api/registry/devices/dev_"+"0".repeat(24),null,token,cookie,"wrong",config.origin()).statusCode());
-        assertTrue(registry.list(config.ownerSubject()).isEmpty());
+        assertEquals(0,Config.JSON.readTree(ok("GET","/api/registry/devices",null).body()).size());
     }
 
     @Test void pairingCodeIsMintedForTheOwnerAndOnlyTheOwnerSeesTheDevice() throws Exception {

@@ -53,23 +53,76 @@ final class Server {
 
     private func accept(_ connection: NWConnection) {
         guard active == nil else { connection.cancel(); log("refused a second client"); return }
-        let session = Session(connection: connection, queue: queue, token: token, settings: settings) { [weak self] ended in
+        let session = Session(link: SessionLink.socket(connection), queue: queue, token: token, settings: settings) { [weak self] ended in
             if self?.active === ended { self?.active = nil }
         }
         active = session
+        connection.stateUpdateHandler = { [weak session] state in
+            if case .failed = state { session?.end("TRANSPORT_FAILED") }
+            if case .cancelled = state { session?.end("TRANSPORT_CLOSED") }
+        }
+        connection.start(queue: queue)
         session.start()
+        receive(connection, session)
+    }
+
+    private func receive(_ connection: NWConnection, _ session: Session) {
+        connection.receiveMessage { [weak self] data, context, _, error in
+            guard let self, !session.closed else { return }
+            if error != nil { session.end("TRANSPORT_FAILED"); return }
+            let metadata = context?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata
+            if metadata?.opcode == .close { session.end("CLIENT_CLOSED"); return }
+            if metadata?.opcode == .text, let data,
+               let message = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                session.handle(message)
+            } else if !session.authenticated {
+                session.end("AUTH_FAILED"); return
+            }
+            if !session.closed { self.receive(connection, session) }
+        }
+    }
+}
+
+/// How a session reaches its peer. The listener wraps one socket per session; the dialer shares one long-lived socket.
+struct SessionLink {
+    let sendText: (Data, ((Error?) -> Void)?) -> Void
+    let sendBinary: (Data, @escaping (Error?) -> Void) -> Void
+    /// Called exactly once when the session is over (after keys are released and capture has stopped).
+    let close: () -> Void
+
+    /// WebSocket senders for one connection; `close` is supplied by the caller.
+    static func senders(_ connection: NWConnection) -> (text: (Data, ((Error?) -> Void)?) -> Void, binary: (Data, @escaping (Error?) -> Void) -> Void) {
+        let text: (Data, ((Error?) -> Void)?) -> Void = { data, completion in
+            let context = NWConnection.ContentContext(identifier: "text", metadata: [NWProtocolWebSocket.Metadata(opcode: .text)])
+            if let completion {
+                connection.send(content: data, contentContext: context, isComplete: true, completion: .contentProcessed { completion($0) })
+            } else {
+                connection.send(content: data, contentContext: context, isComplete: true, completion: .idempotent)
+            }
+        }
+        let binary: (Data, @escaping (Error?) -> Void) -> Void = { data, completion in
+            let context = NWConnection.ContentContext(identifier: "video", metadata: [NWProtocolWebSocket.Metadata(opcode: .binary)])
+            connection.send(content: data, contentContext: context, isComplete: true, completion: .contentProcessed { completion($0) })
+        }
+        return (text, binary)
+    }
+    static func socket(_ connection: NWConnection) -> SessionLink {
+        let send = senders(connection)
+        return SessionLink(sendText: send.text, sendBinary: send.binary, close: { connection.cancel() })
     }
 }
 
 /// One client: authenticate, then stream video and accept input under the granted capabilities.
 final class Session {
     static let protocolVersion = 1
-    private let connection: NWConnection
+    private let link: SessionLink
     private let queue: DispatchQueue
-    private let token: Data
+    /// nil when the link itself is already authenticated (a dial-out device that proved its key to the gateway).
+    private let token: Data?
     private let settings: StreamSettings
     private let onEnd: (Session) -> Void
-    private var authenticated = false, closed = false
+    private(set) var authenticated = false
+    private(set) var closed = false
     private var control = false
     private var capture: Capture?
     private var encoder: Encoder?
@@ -82,43 +135,26 @@ final class Session {
     private var inFlight = 0, needKeyframe = true, awaitingKeyframe = true
     private var sequence: UInt32 = 0, framesSent = 0, framesDropped = 0, bytesSent = 0
 
-    init(connection: NWConnection, queue: DispatchQueue, token: Data, settings: StreamSettings, onEnd: @escaping (Session) -> Void) {
-        self.connection = connection; self.queue = queue; self.token = token; self.settings = settings; self.onEnd = onEnd
+    init(link: SessionLink, queue: DispatchQueue, token: Data?, settings: StreamSettings, onEnd: @escaping (Session) -> Void) {
+        self.link = link; self.queue = queue; self.token = token; self.settings = settings; self.onEnd = onEnd
     }
 
     func start() {
-        connection.stateUpdateHandler = { [weak self] state in
-            if case .failed = state { self?.close("TRANSPORT_FAILED") }
-            if case .cancelled = state { self?.close("TRANSPORT_CLOSED") }
-        }
-        connection.start(queue: queue)
         queue.asyncAfter(deadline: .now() + 2) { [weak self] in
             if let self, !self.authenticated { self.close("AUTH_TIMEOUT") }
         }
-        receive()
     }
 
-    private func receive() {
-        connection.receiveMessage { [weak self] data, context, _, error in
-            guard let self, !self.closed else { return }
-            if error != nil { self.close("TRANSPORT_FAILED"); return }
-            let metadata = context?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata
-            if metadata?.opcode == .close { self.close("CLIENT_CLOSED"); return }
-            if metadata?.opcode == .text, let data,
-               let message = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                self.handle(message)
-            } else if !self.authenticated {
-                self.close("AUTH_FAILED"); return
-            }
-            if !self.closed { self.receive() }
-        }
-    }
+    /// Ends the session from outside (transport loss or the gateway's `end`).
+    func end(_ reason: String) { close(reason) }
 
-    private func handle(_ message: [String: Any]) {
+    func handle(_ message: [String: Any]) {
+        guard !closed else { return }
         let type = message["t"] as? String
         if !authenticated {
-            guard type == "hello", let candidate = message["token"] as? String, Token.matches(candidate, expected: token) else {
-                close("AUTH_FAILED"); return
+            guard type == "hello" else { close("AUTH_FAILED"); return }
+            if let token {
+                guard let candidate = message["token"] as? String, Token.matches(candidate, expected: token) else { close("AUTH_FAILED"); return }
             }
             // The token proved the peer; only now may it learn why it is refused.
             guard message["v"] as? Int == Session.protocolVersion else { fail("PROTOCOL_UNSUPPORTED"); return }
@@ -259,30 +295,25 @@ final class Session {
         let message = header + frame.data
         if frame.isKeyframe { awaitingKeyframe = false }
         inFlight += 1
-        let context = NWConnection.ContentContext(identifier: "video", metadata: [NWProtocolWebSocket.Metadata(opcode: .binary)])
-        connection.send(content: message, contentContext: context, isComplete: true, completion: .contentProcessed { [weak self] error in
+        link.sendBinary(message) { [weak self] error in
             guard let self else { return }
             self.inFlight -= 1
             if error != nil { self.close("TRANSPORT_FAILED"); return }
             self.framesSent += 1; self.bytesSent += message.count
             if self.needKeyframe && self.inFlight == 0 { self.capture?.repeatLatest() }
-        })
+        }
     }
 
     /// Reports a fixed error code to the client, then closes once it has been written (a cancel would discard it).
     private func fail(_ code: String) {
         guard !closed, let data = try? JSONSerialization.data(withJSONObject: ["t": "error", "code": code]) else { close(code); return }
-        let context = NWConnection.ContentContext(identifier: "text", metadata: [NWProtocolWebSocket.Metadata(opcode: .text)])
-        connection.send(content: data, contentContext: context, isComplete: true, completion: .contentProcessed { [weak self] _ in
-            self?.close(code)
-        })
+        link.sendText(data) { [weak self] _ in self?.close(code) }
         queue.asyncAfter(deadline: .now() + 1) { [weak self] in self?.close(code) }
     }
 
     private func send(json: [String: Any]) {
         guard !closed, let data = try? JSONSerialization.data(withJSONObject: json) else { return }
-        let context = NWConnection.ContentContext(identifier: "text", metadata: [NWProtocolWebSocket.Metadata(opcode: .text)])
-        connection.send(content: data, contentContext: context, isComplete: true, completion: .idempotent)
+        link.sendText(data, nil)
     }
 
     private func close(_ reason: String) {
@@ -293,7 +324,7 @@ final class Session {
         clipboard.stop()
         encoder?.stop(); encoder = nil
         if let capture { Task { await capture.stop() } }
-        connection.cancel()
+        link.close()
         log("session ended: \(reason)")
         onEnd(self)
     }
