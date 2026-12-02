@@ -65,7 +65,7 @@ try {
   check(await page.locator('#backendField').isVisible(),'Engine selector is offered when the server enables the agent and WebCodecs exists');
   check(await page.locator('#backend').inputValue()==='agent','The agent is the default when offered');
   check((await page.locator('#displayQuality option[value=low]').innerText()).includes('1.5 Mbit/s'),'Picture mode is described as a bitrate for the agent');
-  check(await page.locator('#backendHelp').isVisible(),'Engine help is shown');
+  check(await page.locator('#backendHelp').isHidden(),'Engine help stays out of the way until asked');if(!await page.locator('#connectionSettings').evaluate(node=>node.open))await page.locator('#connectionSettings > summary').click();await page.locator('.help-icon[aria-controls=backendHelp]').click();check(await page.locator('#backendHelp').isVisible(),'Engine help opens from its help icon');
   await page.locator('#backend').selectOption('vnc');
   check((await page.locator('#displayQuality option[value=low]').innerText()).includes('16-bit'),'Picture mode is described as VNC colors for Screen Sharing');
   await page.locator('#backend').selectOption('agent');

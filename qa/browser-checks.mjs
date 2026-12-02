@@ -14,7 +14,7 @@ page.on('console',m=>{if(m.type()==='error' && !m.text().includes('status of 409
 page.on('pageerror',e=>errors.push(e.message));
 const pass=(name,level='LOCAL_PROTOCOL_FIXTURE')=>results.push({test:name,status:'PASS',level});
 const check=(condition,name)=>{if(!condition)throw new Error(name);};
-async function waitState(p,value){await p.waitForFunction(value=>document.getElementById('status')?.textContent===value,value);}
+async function waitState(p,value){try{await p.waitForFunction(value=>document.getElementById('status')?.textContent===value,value);}catch(e){console.error('WAITSTATE',value,'got',await p.evaluate(()=>document.getElementById('status')?.textContent+' | '+document.getElementById('notice')?.textContent));throw e;}}
 async function connect(p){if(await p.getByRole('button',{name:'Prepare connection',exact:true}).isVisible())await p.getByRole('button',{name:'Prepare connection',exact:true}).click();await p.getByLabel('I agree to control or view this shared desktop.').check();await p.getByRole('button',{name:'Open desktop',exact:true}).click();await waitState(p,'CONNECTED');}
 async function checkBlockedDesktopUI(){
   // Only UI response fixtures change; bootstrap still uses the signed loopback gateway.
@@ -312,8 +312,9 @@ async function checkOwnerSetupUI(){
     check(!await uiPage.locator('#profile').isDisabled(),'Configured desktop preparation enabled');
     check(await uiPage.locator('#mode option').evaluateAll(options=>options.map(option=>option.value).join(','))==='control,view','Control and view options available together');
     check(await uiPage.getByLabel('Enable explicit plain text clipboard for this connection (up to 16 KiB).').isVisible()&&!await uiPage.getByLabel('I agree to control or view this shared desktop.').isChecked(),'Clipboard available while shared-desktop consent remains explicit');
-    check((await uiPage.locator('#profileHelp').innerText()).includes('Standard profile — shortcuts awaiting your test.'),'Unverified standard keyboard profile remains truthful');
+    check((await uiPage.locator('#profileHelp').textContent()).includes('Standard profile — shortcuts awaiting your test.'),'Unverified standard keyboard profile remains truthful');
     check(!await uiPage.locator('#workspace').isVisible()&&await uiPage.locator('#surface canvas').count()===0,'Saving a password does not auto-connect');
+    await uiPage.locator('.device-menu > summary').click();
     await uiPage.getByRole('button',{name:'Change desktop password',exact:true}).click();
     check(await password.isVisible()&&await password.inputValue()==='','Change-password form starts empty');
     await uiPage.getByRole('button',{name:'Cancel',exact:true}).click();
@@ -388,14 +389,25 @@ try{
   check(await page.locator('#workspace').isVisible(),'Second tab preserves desktop');pass('Second tab bootstrap preserves existing shared node session');
   await writeFile(workerPath,originalWorker.replace(JSON.stringify(release.version),JSON.stringify(release.version+'-fixture'))+'\n/* Disposable browser update exercise. */\n');
   await second.evaluate(async()=>{const r=await navigator.serviceWorker.getRegistration();await r.update();});
-  await second.waitForFunction(async()=>Boolean((await navigator.serviceWorker.getRegistration())?.waiting));await second.waitForFunction(version=>document.getElementById('updateVersion').textContent.includes(version),release.version+'-fixture');check((await second.locator('#update').innerText()).includes(release.version+'-fixture'),'Waiting worker supplies actual target version');
-  await second.locator('#update').click();await second.waitForFunction(()=>document.getElementById('updateBanner').dataset.state==='UPDATE_DEFERRED');
+  await second.waitForFunction(async()=>Boolean((await navigator.serviceWorker.getRegistration())?.waiting));await second.waitForFunction(version=>document.getElementById('updateVersion').textContent.includes(version),release.version+'-fixture');check((await second.locator('#versionBtn').innerText()).includes(release.version+'-fixture')&&await second.locator('#versionBtn').getAttribute('data-state')==='available','Top-bar version button shows the actual target version of the waiting worker');
+  await second.screenshot({path:'output/playwright/version-button-available.png'});
+  // Visual artifact only: the real loader is covered by the update step below.
+  await second.evaluate(()=>{document.getElementById('loader').hidden=false;});await second.screenshot({path:'output/playwright/update-loader.png'});await second.evaluate(()=>{document.getElementById('loader').hidden=true;});
+  await second.locator('#versionBtn').click();await second.waitForFunction(()=>document.getElementById('updateBanner').dataset.state==='UPDATE_DEFERRED');check(await second.locator('#loader').isHidden(),'A deferred update never shows the full-screen loader');check((await second.locator('#versionBtn').innerText()).length>0&&await second.locator('#versionBtn').getAttribute('data-state')==='warn','Deferred update is shown on the version button');
   check(await page.locator('#workspace').isVisible(),'Active tab must remain connected');
   const safe=await second.evaluate(async()=>{const b=await fetch('/api/session/bootstrap',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).then(r=>r.json());const r=await fetch('/api/update-boundary',{method:'POST',headers:{'Content-Type':'application/json','X-RDG-CSRF':b.csrfToken},body:'{}'});return r.status;});
   check(safe===409,'Server reservation rejects suspended/other desktop');pass('Waiting-worker update defers for another tab and authoritative server lease');
   await endWorkspace(page);await waitState(page,'READY');
   check(await page.locator('#surface canvas').count()===0,'Display cleared on disconnect');pass('Disconnect clears display and clipboard state');
-  await second.locator('#update').click();await second.waitForEvent('load');await waitState(second,'READY');
+  // The loader is on screen only briefly before the page reloads: record it from inside the page through a binding that survives the reload.
+  let loaderSeen=null;await second.exposeFunction('__rdgLoaderSeen',info=>{loaderSeen??=info;});
+  await second.evaluate(()=>{const loader=document.getElementById('loader');
+    new MutationObserver(()=>{if(loader.hidden)return;const box=loader.getBoundingClientRect();
+      window.__rdgLoaderSeen({title:document.getElementById('loaderTitle').textContent,covers:box.width>=innerWidth&&box.height>=innerHeight,busy:document.getElementById('versionBtn').disabled});
+    }).observe(loader,{attributes:true,attributeFilter:['hidden']});});
+  await second.locator('#versionBtn').click();
+  await second.waitForEvent('load');await waitState(second,'READY');
+  check(loaderSeen!==null&&loaderSeen.covers&&/Updating|Reloading/.test(loaderSeen.title),'Full-screen loader covered the page while updating');
   check(await page.locator('#status').innerText()==='READY','Other tab does not auto reload');pass('Explicit idle update activates, reloads accepting tab and preserves other tab');
   for(const width of [390,430,768,1024,1440]){
     await second.setViewportSize({width,height:850});await second.evaluate(()=>document.fonts.ready);

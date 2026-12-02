@@ -58,7 +58,7 @@ function renderBackend(){
   $('clipboardHelp').setAttribute('data-i18n',agent?'clipboard.helpAgent':'clipboard.help');
   // The Command key code trial is a VNC experiment; the agent takes explicit modifier flags.
   $('commandKeyField').hidden=agent;$('commandKeyHelp').hidden=agent;
-  applyTranslations();
+  applyTranslations();renderAdvancedSummary();
 }
 function applyCapabilities({control,clipboard}){
   $('keyboardBtn').disabled=!control;$('touchModeBtn').disabled=!control;
@@ -106,9 +106,34 @@ function syncConnectButton(){$('connect').disabled=busy||!device||!$('consent').
 let versionMetadata={current:release,target:null};
 function renderVersion(metadata){
   versionMetadata=metadata;
-  setMessage('versionLabel','version.full',()=>({version:metadata.current.version,build:metadata.current.build.slice(0,7)}));setMessage('preferencesVersion','version.full',()=>({version:metadata.current.version,build:metadata.current.build.slice(0,7)}));
+  setMessage('preferencesVersion','version.full',()=>({version:metadata.current.version,build:metadata.current.build.slice(0,7)}));
   setMessage('updateVersion',metadata.target?'version.transition':'version.current',()=>({version:metadata.current.version,target:metadata.target?.version??'',build:metadata.target?.build.slice(0,7)??''}));
   setMessage('update',metadata.target?'update.buttonVersion':'update.button',()=>({version:metadata.target?.version??''}));
+  syncVersionButton();
+}
+/**
+ * Top-bar version button: shows the running version, turns into "Update to vX" when a waiting worker exists, and reports
+ * check / deferred / failed results briefly before returning to its base text. The update itself still waits for idle sessions.
+ */
+const VERSION_FLASH={UP_TO_DATE:['update.shortUpToDate','update.upToDate','ok'],UPDATE_DEFERRED:['update.shortDeferred','update.deferred','warn'],UPDATE_FAILED:['update.shortFailed','update.failed','warn'],UPDATE_UNAVAILABLE:['update.shortUnavailable','update.unavailable','warn']};
+const VERSION_BUSY={CHECKING_UPDATE:['update.shortChecking','update.checking'],UPDATING:['update.shortUpdating','update.updating'],RELOADING:['update.reloading','update.reloading']};
+let versionFlashTimer=0;
+function syncVersionButton(value=null){
+  const button=$('versionBtn');if(!button)return;
+  const current=versionMetadata.current,target=versionMetadata.target;
+  clearTimeout(versionFlashTimer);
+  let state='idle',labelKey='version.short',titleKey='version.idleTitle',disabled=false;
+  const params=()=>({version:current.version,build:current.build.slice(0,7),target:target?.version??''});
+  if(target){state='available';labelKey='update.buttonVersion';titleKey='update.targetTitle';}
+  if(VERSION_BUSY[value]){state='busy';[labelKey,titleKey]=VERSION_BUSY[value];disabled=true;}
+  else if(VERSION_FLASH[value]){
+    [labelKey,titleKey,state]=VERSION_FLASH[value];
+    versionFlashTimer=setTimeout(()=>syncVersionButton(null),3500);
+  }
+  button.dataset.state=state;button.disabled=disabled;button.setAttribute('aria-busy',String(state==='busy'));
+  setMessage('versionLabel',labelKey,()=>({...params(),version:labelKey==='update.buttonVersion'?(target?.version??''):current.version}));
+  setMessage('versionBuild','version.build',params);$('versionBuild').hidden=state!=='idle';
+  button.title=t(titleKey,params());
 }
 function updateState(value,quiet=false){
   $('updateBanner').dataset.state=value;
@@ -116,7 +141,8 @@ function updateState(value,quiet=false){
   setMessage('updateLabel',keys[value]??'update.failed');setMessage('updateCheckStatus',keys[value]??'update.failed');
   const working=['CHECKING_UPDATE','UPDATING','RELOADING'].includes(value);
   $('checkUpdates').disabled=working;$('update').disabled=working;
-  $('loader').hidden=!['UPDATING','RELOADING'].includes(value);setMessage('loader',keys[value]??'update.updating');
+  $('loader').hidden=!['UPDATING','RELOADING'].includes(value);setMessage('loaderTitle',value==='RELOADING'?'update.reloading':'update.updating');
+  syncVersionButton(value);
   if(value!=='UP_TO_DATE'&&!quiet)$('updateBanner').hidden=false;else if(!versionMetadata.target)$('updateBanner').hidden=true;
   if($('updateBanner').hidden){delete $('moreBtn').dataset.updateDescription;$('moreBtn').removeAttribute('aria-description');}
   else{$('moreBtn').dataset.updateDescription=keys[value]??'update.available';$('moreBtn').setAttribute('aria-description',t($('moreBtn').dataset.updateDescription));}
@@ -142,7 +168,7 @@ function clearCredentialInput(){$('desktopPassword').value='';}
 function clearPrivate(){
   clearNetworkMeasurements();
   softKeyboard.close();
-  clearCredentialInput();desktopIntentId=null;recoveryIntentId=null;$('recoverConnection').hidden=true;diag=null;$('credentialSetup').hidden=true;$('changeCredential').hidden=true;
+  clearCredentialInput();desktopIntentId=null;recoveryIntentId=null;$('recoverConnection').hidden=true;diag=null;$('credentialSetup').hidden=true;CHANGE_CREDENTIAL_BTN.hidden=true;
   messages.delete($('credentialStatus'));$('credentialStatus').textContent='';$('trustedDevicesBtn').hidden=true;$('workspaceTrustedDevices').hidden=true;$('trustedDevicesList').replaceChildren();messages.delete($('trustedDevicesStatus'));$('trustedDevicesStatus').textContent='';
   workspaceLayout(false);
   adapter?.disconnect();adapter=null;device=null;$('localText').value='';$('remoteText').value='';clearClipboardBridges();setMessage('clipboardStatus','app.clipboardStatus.clipboard_cleared');
@@ -160,17 +186,24 @@ function loadProfile(){let p=platform==='mac'?'mac-native':'windows-native';try{
 function ownerSetup(){return diag?.desktopPolicy==='OWNER_SETUP';}
 function credentialSetupAllowed(){return ownerSetup()&&diag?.credentialSetupEnabled===true;}
 /** Ctrl stays Control in the native Windows profile, so copy/paste shortcuts would silently do nothing on the Mac: say so while the clipboard is enabled. */
-function updateCtrlPasteWarning(){$('ctrlPasteWarning').hidden=!($('clipboardConsent').checked&&$('profile').value==='windows-native'&&$('mode').value==='control');}
+function updateCtrlPasteWarning(){renderAdvancedSummary();$('ctrlPasteWarning').hidden=!($('clipboardConsent').checked&&$('profile').value==='windows-native'&&$('mode').value==='control');}
+/** One-line recap of the collapsed advanced settings, so the values that will be used stay visible. */
+function renderAdvancedSummary(){
+  const parts=[];if(!$('backendField').hidden&&$('backend').selectedOptions[0])parts.push($('backend').selectedOptions[0].textContent);
+  if($('profile').selectedOptions[0])parts.push($('profile').selectedOptions[0].textContent);
+  parts.push(t($('clipboardConsent').checked?'launch.clipboardOn':'launch.clipboardOff'));
+  $('advancedSummary').textContent=parts.join(' · ');
+}
 function updateProfileHelp(){
   const semantics=t($('profile').value==='windows-alt-command'?'profile.altHelp':'profile.nativeHelp');
   $('profileHelp').textContent=(ownerSetup()?t('profile.standard'):'')+semantics;
 }
 function prepareDevice(item){
-  device=item;$('prepare').hidden=false;$('consent').checked=false;syncConnectButton();
+  device=item;$('prepare').hidden=false;$('consent').checked=false;$('connectDevice').textContent=item.label;syncConnectButton();
 }
 function renderCredentialSetup(){
   const allowed=credentialSetupAllowed(),configured=diag?.credentialConfigured===true;
-  $('credentialSetup').hidden=!allowed||configured;$('changeCredential').hidden=!allowed||!configured;
+  $('credentialSetup').hidden=!allowed||configured;CHANGE_CREDENTIAL_BTN.hidden=!allowed||!configured;
   setMessage('credentialTitle',configured?'credential.changeTitle':'credential.setupTitle');
   $('cancelCredential').hidden=!configured;$('saveCredential').disabled=credentialSaving;
 }
@@ -258,28 +291,55 @@ const clipboardSync=new LocalClipboardSync({read:()=>navigator.clipboard.readTex
     else setMessage('clipboardStatus','clipboard.unavailable',{reason});
   }});
 function clearClipboardBridges(){clipboardMirror.clear();clipboardSync.stop();}
+const CHANGE_CREDENTIAL_BTN=document.getElementById('changeCredential');   // one shared node that moves between the hidden holder and the device menu
+const DEVICE_ICON='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8m-4-4v4"/></svg>';
+const GEAR_ICON='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3h4l.8 3 2.8 1 2.5-.9 2 3.5-2.1 2.2v2.4l2.1 2.2-2 3.5-2.5-.9-2.8 1-.8 3h-4l-.8-3-2.8-1-2.5.9-2-3.5L4 13.2v-2.4L1.9 8.6l2-3.5 2.5.9 2.8-1z"/><circle cx="12" cy="12" r="3"/></svg>';
+/** Device-first list: one card per configured device with its own icon, two separate status facts and a settings menu. */
+function renderDevices(devices){
+  $('deviceMenuHolder').append(CHANGE_CREDENTIAL_BTN);   // keep the shared button while cards are rebuilt
+  $('deviceList').replaceChildren();
+  for(const item of devices){
+    const article=document.createElement('article');article.className='device';
+    const head=document.createElement('div');head.className='device-head';
+    const icon=document.createElement('span');icon.className='device-icon';icon.innerHTML=DEVICE_ICON;   // constant SVG, no data
+    const names=document.createElement('div');names.className='device-names';
+    const title=document.createElement('h3');title.textContent=item.label;names.append(title);
+    if(item.kind==='local'){const platform=document.createElement('span');platform.className='device-platform';setMessage(platform,'device.platformMac');names.append(platform);}
+    head.append(icon,names);article.append(head);
+    const blocked=item.kind==='local'&&(item.desktopEnabled===false||item.status==='BLOCKED');
+    const needsCredential=credentialSetupAllowed()&&diag.credentialConfigured!==true;
+    article.append(deviceStatus(item,{blocked,needsCredential}));
+    if(item.kind==='local'){
+      const engines=deviceEngines();if(engines)article.append(engines);
+      const time=document.createElement('small');setMessage(time,'device.checked',()=>({date:formatDate(item.checkedAt)}));article.append(time);
+      const menu=document.createElement('details');menu.className='device-menu';
+      const summary=document.createElement('summary');summary.innerHTML=GEAR_ICON;summary.setAttribute('aria-label',t('device.settings'));summary.title=t('device.settings');summary.dataset.i18nLabel='device.settings';
+      const panel=document.createElement('div');panel.className='device-menu-panel';panel.append(CHANGE_CREDENTIAL_BTN);menu.append(summary,panel);head.append(menu);
+      const button=document.createElement('button');setMessage(button,'actions.prepare');button.className='primary';button.disabled=blocked;
+      if(blocked){button.dataset.i18nTitle=needsCredential?'device.blockedPasswordTitle':desktopBlockedMessage;button.title=t(button.dataset.i18nTitle);const reason=document.createElement('p');setMessage(reason,needsCredential?'device.blockedPassword':'device.blockedReason');article.append(reason);}
+      button.onclick=()=>{if(blocked)return;prepareDevice(item);};if(blocked)article.append(button);
+      if(!blocked&&!device)prepareDevice(item);
+      if(device&&device.id===item.id)article.classList.add('selected');
+    }else{const link=document.createElement('a');link.href=item.launchUrl;setMessage(link,'actions.openNode');link.rel='noreferrer';article.append(link);}
+    $('deviceList').append(article);
+  }
+}
+async function refreshStatus(){
+  if(busy||adapter||!api.csrf)return;
+  const request=epoch,button=$('refreshDevices');button.disabled=true;button.dataset.busy='true';
+  try{
+    const [devices,diagnostics]=await Promise.all([api.request('/api/devices'),api.request('/api/diagnostics')]);
+    if(request!==epoch)return;diag=diagnostics;renderDevices(devices);renderBackend();renderAdvancedSummary();
+  }catch{if(request===epoch)setMessage('notice','notice.refreshFailed');}
+  finally{button.disabled=false;delete button.dataset.busy;}
+}
 async function initialize(){
   const request=++epoch;busy=true;clearPrivate();state(navigator.onLine?'AUTH_CHECK':'OFFLINE');$('reauth').hidden=true;
   try {
     const session=await api.bootstrap();if(request!==epoch)return;nodeId=session.nodeId;
     const [devices,diagnostics]=await Promise.all([api.request('/api/devices'),api.request('/api/diagnostics')]);
     if(request!==epoch)return;diag=diagnostics;trustedDevicesEnabled=diag.trustedDevicesEnabled===true;loadProfile();loadBackend();renderBackend();renderCredentialSetup();$('trustedDevicesBtn').hidden=!trustedDevicesEnabled;$('workspaceTrustedDevices').hidden=!trustedDevicesEnabled;
-    for(const item of devices){
-      const article=document.createElement('article');article.className='device';
-      const title=document.createElement('h2');title.textContent=item.label;article.append(title);
-      const blocked=item.kind==='local'&&(item.desktopEnabled===false||item.status==='BLOCKED');
-      const needsCredential=credentialSetupAllowed()&&diag.credentialConfigured!==true;
-      article.append(deviceStatus(item,{blocked,needsCredential}));
-      if(item.kind==='local'){
-        const engines=deviceEngines();if(engines)article.append(engines);
-        const time=document.createElement('small');setMessage(time,'device.checked',()=>({date:formatDate(item.checkedAt)}));article.append(time);
-        const button=document.createElement('button');setMessage(button,'actions.prepare');button.className='primary';button.disabled=blocked;
-        if(blocked){button.dataset.i18nTitle=needsCredential?'device.blockedPasswordTitle':desktopBlockedMessage;button.title=t(button.dataset.i18nTitle);const reason=document.createElement('p');setMessage(reason,needsCredential?'device.blockedPassword':'device.blockedReason');article.append(reason);}
-        button.onclick=()=>{if(blocked)return;prepareDevice(item);};if(blocked)article.append(button);
-        if(!blocked&&!device)prepareDevice(item);
-      }else{const link=document.createElement('a');link.href=item.launchUrl;setMessage(link,'actions.openNode');link.rel='noreferrer';article.append(link);}
-      $('deviceList').append(article);
-    }
+    renderDevices(devices);
     enrollmentRequired=false;$('logout').hidden=false;
     const needsCredential=credentialSetupAllowed()&&diag.credentialConfigured!==true;
     state(needsCredential?'CREDENTIAL_REQUIRED':diag.desktopEnabled===false?'BLOCKED':'READY',needsCredential?'notice.passwordRequired':diag.desktopEnabled===false?desktopBlockedMessage:ownerSetup()?'notice.ownerReady':'notice.ready');
@@ -363,8 +423,8 @@ function dialog(id){
 for(const button of document.querySelectorAll('[data-close]'))button.onclick=()=>button.closest('dialog').close();
 $('reauth').onclick=()=>trustedDevicesEnabled&&enrollmentRequired?location.assign('/login'):initialize();$('connect').onclick=connect;$('end').onclick=()=>end();$('recoverConnection').onclick=recoverConnection;
 $('credentialForm').onsubmit=saveCredential;
-$('changeCredential').onclick=()=>{if(busy||adapter||!credentialSetupAllowed())return;clearCredentialInput();$('credentialSetup').hidden=false;messages.delete($('credentialStatus'));$('credentialStatus').textContent='';$('desktopPassword').focus();};
-$('cancelCredential').onclick=()=>{clearCredentialInput();$('credentialSetup').hidden=true;messages.delete($('credentialStatus'));$('credentialStatus').textContent='';$('changeCredential').focus();};
+CHANGE_CREDENTIAL_BTN.onclick=()=>{if(busy||adapter||!credentialSetupAllowed())return;clearCredentialInput();$('credentialSetup').hidden=false;messages.delete($('credentialStatus'));$('credentialStatus').textContent='';$('desktopPassword').focus();};
+$('cancelCredential').onclick=()=>{clearCredentialInput();$('credentialSetup').hidden=true;messages.delete($('credentialStatus'));$('credentialStatus').textContent='';CHANGE_CREDENTIAL_BTN.focus();};
 $('trustedDevicesBtn').onclick=()=>{if(diag?.trustedDevicesEnabled!==true)return;dialog('trustedDevicesDialog');void loadTrustedDevices();};
 $('workspaceTrustedDevices').onclick=()=>{if(diag?.trustedDevicesEnabled!==true)return;dialog('trustedDevicesDialog');void loadTrustedDevices();};
 $('logout').onclick=async()=>{
@@ -418,7 +478,9 @@ $('liveNetwork').onchange=()=>{nextNetworkProbe=performance.now()+5000;if($('liv
 $('workspaceProfileBtn').onclick=()=>dialog('keysDialog');
 $('backend').onchange=()=>{rememberBackend();renderBackend();};
 $('profile').onchange=()=>{rememberProfile();updateProfileHelp();updateCtrlPasteWarning();};
-$('clipboardConsent').addEventListener('change',updateCtrlPasteWarning);$('mode').addEventListener('change',updateCtrlPasteWarning);
+$('clipboardConsent').addEventListener('change',updateCtrlPasteWarning);
+$('refreshDevices').onclick=refreshStatus;
+document.addEventListener('click',event=>{const icon=event.target.closest?.('.help-icon');if(!icon)return;const text=$(icon.getAttribute('aria-controls'));if(!text)return;const open=text.classList.toggle('open');icon.setAttribute('aria-expanded',String(open));});$('mode').addEventListener('change',updateCtrlPasteWarning);
 $('useAltCommand').onclick=()=>{$('profile').value='windows-alt-command';$('profile').onchange();$('profile').focus();};
 $('liveProfile').onchange=()=>{softKeyboard.close();adapter?.input?.setProfile($('liveProfile').value);$('profile').value=$('liveProfile').value;rememberProfile();updateProfileHelp();updateWorkspaceIdentity();softKeyboard.refresh();};
 $('scale').onchange=()=>adapter?.fit($('scale').value);$('scrollSpeed').onchange=()=>adapter?.input?.setScrollSpeed($('scrollSpeed').value);$('commandKey').onchange=()=>adapter?.input?.setCommandKey($('commandKey').value);
@@ -445,6 +507,10 @@ async function showDiagnostics(){dialog('diagnosticsDialog');const request=epoch
 $('diagnosticsBtn').onclick=showDiagnostics;$('workspaceDiagnostics').onclick=showDiagnostics;
 $('update').onclick=async()=>{if(!update||$('update').disabled)return;$('update').disabled=true;await update();if(!['UPDATING','RELOADING'].includes($('updateBanner').dataset.state))$('update').disabled=false;};
 $('checkUpdates').onclick=async()=>{if(!update){updateState('UPDATE_UNAVAILABLE',true);return;}await update.check();};
+$('versionBtn').onclick=async()=>{
+  if(!update){updateState('UPDATE_UNAVAILABLE',true);return;}
+  if(versionMetadata.target)$('update').click();else await update.check();
+};
 $('preferencesBtn').onclick=()=>dialog('preferencesDialog');
 $('consent').onchange=syncConnectButton;
 
@@ -472,7 +538,7 @@ onLocaleChange(()=>{
   applyTranslations();
   for(const [node,{key,params}] of messages){if(node.isConnected)node.textContent=t(key,typeof params==='function'?params():params);else messages.delete(node);}
   for(const button of document.querySelectorAll('[data-trusted-id]'))button.setAttribute('aria-label',t('trusted.revokeLabel',{id:button.dataset.trustedId}));
-  updateProfileHelp();updateWorkspaceIdentity();adapter?.input?.pause();
+  updateProfileHelp();updateWorkspaceIdentity();adapter?.input?.pause();syncVersionButton(null);renderAdvancedSummary();
   renderNetworkMeasurements();
   renderTouchMode();softKeyboard.refresh();
   if($('moreBtn').dataset.updateDescription)$('moreBtn').setAttribute('aria-description',t($('moreBtn').dataset.updateDescription));

@@ -1,7 +1,7 @@
 {
   "status": "PASS",
   "browser": "156.0.8078.4",
-  "build": "82637f950ca796b6",
+  "build": "8b1a8a4c88008ed1",
   "fixture": true,
   "realMac": false,
   "realAgent": false,
@@ -32,7 +32,7 @@
       "test": "A wheel/mouse flood stays under the gateway limits and the session survives",
       "status": "PASS",
       "level": "LOCAL_AGENT_FIXTURE",
-      "wheelPerSecond": 51.1,
+      "wheelPerSecond": 56.2,
       "movePerSecond": 56.8
     },
     {
