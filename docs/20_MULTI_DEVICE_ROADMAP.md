@@ -27,6 +27,24 @@ IDs use the `RDG-MD-` prefix because `RDG-001`…`RDG-016` already exist in `PRO
 - **ADR-015 and `docs/19_HOST_AGENT_PROTOCOL.md`** already define a native macOS agent (ScreenCaptureKit, H.264, CGEvent input) and a validating gateway relay. This roadmap reuses that protocol and the relay rules; it changes how the agent is *reached* (agent dials out instead of the gateway dialling the Mac) and adds a device registry.
 - All invariants in `AGENTS.md` still apply (JWT on every API and WebSocket upgrade, server-owned device config, no raw arbitrary proxy, no logging of keystrokes/clipboard/screens/secrets, no queued input).
 
+## First-time install flow (controlled computer)
+```
+Download RDG Agent → Install → Enter Pairing Code → Authorize Remote Access → Device Online
+```
+| Step | What happens | Rule |
+| --- | --- | --- |
+| Download | Signed installer from the gateway dashboard (Add Device → choose macOS, Windows or Linux) | Checksum and signature published; never an unsigned download link (D5) |
+| Install | Installs RDG Agent and its autostart entry (launchd / Windows service / systemd) | Needs local administrator approval; the Agent never elevates silently |
+| Enter Pairing Code | The person at the computer types the one-time code from the dashboard | Code is single use, short lived, bound to the signed-in Access subject; wrong attempts are rate-limited |
+| Authorize Remote Access | The local owner approves on that computer: grant OS permissions (macOS Screen Recording and Accessibility, Windows service rights, Linux capture/input access) and choose default mode (view-only or control) and clipboard on/off | This is explicit local consent; the server can narrow but never widen it, and it can be changed or paused later |
+| Device Online | Dashboard shows the device after a verified signed heartbeat and a connection self-check | Until then it is `UNKNOWN`; never a fabricated `ONLINE` |
+
+## Daily use flow
+```
+Open Browser → remote.yapweijun1996.com → Email OTP → Select Device → Connect
+```
+Details and untrusted-computer rules are in the next section. Connecting to a device whose local owner has paused access, or whose agent is `UNKNOWN`/`OFFLINE`, shows a fixed error and never retries silently.
+
 ## Controller flow (office, hotel or a friend's computer)
 1. Open Chrome, Edge or Safari and go to `remote.yapweijun1996.com`.
 2. Enter the Email and complete Cloudflare Access OTP.
