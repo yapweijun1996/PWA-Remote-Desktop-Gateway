@@ -1,7 +1,7 @@
 {
   "status": "PASS",
-  "browser": "151.0.7922.34",
-  "build": "045b4c19eb27f440",
+  "browser": "156.0.8078.4",
+  "build": "2282f867a13901ee",
   "fixture": true,
   "realMac": false,
   "realAgent": false,
@@ -27,11 +27,16 @@
       "test": "A wheel/mouse flood stays under the gateway limits and the session survives",
       "status": "PASS",
       "level": "LOCAL_AGENT_FIXTURE",
-      "wheelPerSecond": 51.7,
-      "movePerSecond": 56.6
+      "wheelPerSecond": 44.1,
+      "movePerSecond": 56.8
     },
     {
       "test": "Clipboard text is sent once and confirmed by the agent’s result",
+      "status": "PASS",
+      "level": "LOCAL_AGENT_FIXTURE"
+    },
+    {
+      "test": "Text copied on the Mac is mirrored to the local clipboard; a refused write is finished by the next gesture",
       "status": "PASS",
       "level": "LOCAL_AGENT_FIXTURE"
     },
@@ -54,6 +59,12 @@
       "test": "Choosing Screen Sharing leaves the VNC request unchanged and still connects",
       "status": "PASS",
       "level": "LOCAL_AGENT_FIXTURE"
+    },
+    {
+      "test": "Windows Left Alt → Command: Left Alt+V sends the local clipboard to the Mac first and then pastes it once",
+      "status": "PASS",
+      "level": "LOCAL_AGENT_FIXTURE",
+      "emulatedPlatform": "Win32"
     }
   ],
   "errors": [],

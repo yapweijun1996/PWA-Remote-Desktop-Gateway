@@ -13,7 +13,7 @@ if(!url?.startsWith('https://127.0.0.1:')||!directory)throw new Error('Loopback 
 mkdirSync('output/playwright',{recursive:true});
 const browser=await chromium.launch({headless:true,executablePath:process.env.RDG_TEST_CHROMIUM,args:['--ignore-certificate-errors']});
 const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:1280,height:900},serviceWorkers:'block'});
-const page=await context.newPage(),results=[],errors=[],intentBodies=[];let consoleErrors=0,socketMode='pass';
+const page=await context.newPage(),results=[],errors=[],intentBodies=[];let consoleErrors=0,socketMode='pass',pageSocket=null;
 page.on('pageerror',error=>errors.push(error.message));
 page.on('console',message=>{if(message.type()==='error')consoleErrors++;});
 const pass=(name,detail={})=>results.push({test:name,status:'PASS',level:'LOCAL_AGENT_FIXTURE',...detail});
@@ -24,7 +24,7 @@ const until=async(condition,name,ms=8000)=>{const end=Date.now()+ms;while(Date.n
 
 // The page-side view of the relay can be altered per scenario to see how the UI treats an agent that reports less than asked.
 await page.routeWebSocket(/\/ws\/agent\//,socket=>{
-  const server=socket.connectToServer();
+  const server=socket.connectToServer();pageSocket=socket;
   server.onMessage(message=>{
     if(typeof message==='string'){
       const parsed=JSON.parse(message);
@@ -127,6 +127,22 @@ try {
   await page.keyboard.press('Escape');await page.locator('#clipboardDialog [data-close], #clipboardDialog button').first().click().catch(()=>{});
   pass('Clipboard text is sent once and confirmed by the agent’s result');
 
+  // ---- Mac → this computer: copied text is mirrored into the local clipboard ---------------------------------------------
+  await context.grantPermissions(['clipboard-read','clipboard-write'],{origin:new URL(url).origin});
+  await page.evaluate(()=>{for(const dialog of document.querySelectorAll('dialog[open]'))dialog.close();});
+  await page.locator('#surface canvas').click({position:{x:100,y:100}});
+  pageSocket.send(JSON.stringify({t:'clip',text:'from-mac 你好 1'}));
+  await until(async()=>await page.evaluate(()=>navigator.clipboard.readText())==='from-mac 你好 1','text copied on the Mac reaches the local clipboard');
+  // A browser refusal (no focus or gesture) is simulated once; the next key press or click must finish the copy.
+  await page.evaluate(()=>{const real=navigator.clipboard.writeText.bind(navigator.clipboard);let refused=false;
+    navigator.clipboard.writeText=text=>{if(!refused){refused=true;return Promise.reject(new DOMException('Document is not focused.','NotAllowedError'));}return real(text);};});
+  pageSocket.send(JSON.stringify({t:'clip',text:'from-mac 你好 2'}));
+  await until(async()=>(await page.locator('#inputStatus').innerText()).includes('NotAllowedError'),'a refused copy is shown with the fixed reason');
+  check(await page.evaluate(()=>navigator.clipboard.readText())==='from-mac 你好 1','The refused text is not on the local clipboard yet');
+  await page.locator('#surface canvas').click({position:{x:120,y:120}});
+  await until(async()=>await page.evaluate(()=>navigator.clipboard.readText())==='from-mac 你好 2','the next click finishes the refused copy');
+  pass('Text copied on the Mac is mirrored to the local clipboard; a refused write is finished by the next gesture');
+
   // ---- release on end --------------------------------------------------------------------------------------------------
   const endMark=received().length;await endSession();
   await until(()=>received().slice(endMark).some(m=>m.t==='release'),'release reaches the agent when the session ends');
@@ -155,6 +171,29 @@ try {
   check((await page.locator('#commandKeyField').evaluate(node=>node.hidden))===false,'The Command key trial is shown for VNC only');
   await endSession();
   pass('Choosing Screen Sharing leaves the VNC request unchanged and still connects');
+
+  // ---- Windows · Left Alt → Command: Left Alt+V sends the local clipboard first, then pastes ----------------------------
+  // Guacamole.Keyboard reads navigator.platform: on a Mac it reports Alt as AltGr, so a Windows browser is emulated for this check.
+  await page.addInitScript(()=>{Object.defineProperty(Navigator.prototype,'platform',{get:()=>'Win32'});});
+  await page.goto(url);await waitState('READY');await page.locator('#backend').selectOption('agent');
+  await page.locator('#profile').selectOption('windows-alt-command');
+  await startSession({clipboard:true});await waitState('CONNECTED');
+  await page.locator('#surface canvas').click({position:{x:100,y:100}});
+  await until(async()=>(await page.locator('#inputStatus').innerText()).includes('Input active'),'input becomes active (Left Alt profile)');
+  await page.evaluate(()=>navigator.clipboard.writeText('from-windows 你好'));
+  const altMark=received().length;
+  await page.keyboard.down('AltLeft');await page.keyboard.press('v');
+  await until(()=>received().slice(altMark).some(m=>m.t==='k'&&m.s===118&&m.d===false),'Left Alt+V types V on the Mac');
+  await page.keyboard.up('AltLeft');
+  await until(()=>received().slice(altMark).some(m=>m.t==='k'&&m.d===false&&[0xffe7,0xffe8,0xffeb,0xffec].includes(m.s)),'Command is released after Left Alt goes up');
+  const altSent=received().slice(altMark),commandDown=altSent.findIndex(m=>m.t==='k'&&m.d===true&&[0xffe7,0xffe8,0xffeb,0xffec].includes(m.s)),
+    clipAt=altSent.findIndex(m=>m.t==='clip'&&m.text==='from-windows 你好'),vDown=altSent.findIndex(m=>m.t==='k'&&m.s===118&&m.d===true),
+    commandUp=altSent.findIndex(m=>m.t==='k'&&m.d===false&&[0xffe7,0xffe8,0xffeb,0xffec].includes(m.s));
+  check(commandDown>=0&&clipAt>commandDown&&vDown>clipAt&&commandUp>vDown,`Order is Command down, local text, V, Command up: ${commandDown},${clipAt},${vDown},${commandUp}`);
+  check(altSent.filter(m=>m.t==='k'&&m.s===118&&m.d===true).length===1,'V is typed exactly once');
+  check(altSent.every(m=>m.t!=='k'||![0xffe9,0xffea].includes(m.s)),'Left Alt is never sent as Option in this profile');
+  await endSession();
+  pass('Windows Left Alt → Command: Left Alt+V sends the local clipboard to the Mac first and then pastes it once',{emulatedPlatform:'Win32'});
 
   check(errors.length===0,'Browser JavaScript errors: '+errors.join(';'));check(consoleErrors===0,'Unexpected console errors: '+consoleErrors);
   await writeArtifact('qa/implementation/agent-browser-results.json',JSON.stringify({status:'PASS',browser:browser.version(),build:JSON.parse(readFileSync('web/dist/build.json','utf8')).build,fixture:true,realMac:false,realAgent:false,results,errors,consoleErrors},null,2)+'\n');

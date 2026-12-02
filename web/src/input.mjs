@@ -24,6 +24,8 @@ export const CHORDS=Object.freeze({copy:['CommandLeft','keysym:99'],paste:['Comm
 
 /** How long a Command+V waits for the browser's paste event before it is forwarded as a plain key chord (browsers without the event). */
 export const PASTE_WAIT_MS=150;
+/** How long Left Alt+V (Windows · Left Alt → Command) waits for the local clipboard read, including a first permission prompt. */
+export const CLIPBOARD_READ_WAIT_MS=3000;
 
 /** Touch scrolling: clicks per window (40/s). Far below the gateway's 1000 messages/s hard limit (two messages per click). */
 export const SCROLL_WINDOW_MS=250,SCROLL_MAX_CLICKS=10;
@@ -37,8 +39,9 @@ export const WHEEL_BURST=40,WHEEL_CLICKS_PER_SECOND=250,WHEEL_BACKLOG_CLICKS=200
 
 /** One normalized engine stream attached only to the focused remote surface. */
 export class RemoteInput {
-  constructor({surface,pointerSurface=surface,client,Guacamole,profile,keysyms,onPause,onFailure,onWheel=null,onPasteText=null,view=null,clock=()=>performance.now(),schedule=(fn,ms)=>setTimeout(fn,ms),cancel=id=>clearTimeout(id)}) {
-    this.onWheel=onWheel;this.onPasteText=onPasteText;this.pasteHold=null;this.pasteKeyHeld=false;this.metaHeld=false;this.surface=surface;this.client=client;this.Guacamole=Guacamole;this.onPause=onPause;this.onFailure=onFailure;
+  constructor({surface,pointerSurface=surface,client,Guacamole,profile,keysyms,onPause,onFailure,onWheel=null,onPasteText=null,view=null,clock=()=>performance.now(),schedule=(fn,ms)=>setTimeout(fn,ms),cancel=id=>clearTimeout(id),
+    readClipboard=()=>globalThis.navigator?.clipboard?.readText?.()??Promise.reject(new Error('CLIPBOARD_READ_UNAVAILABLE'))}) {
+    this.readClipboard=readClipboard;this.onWheel=onWheel;this.onPasteText=onPasteText;this.pasteHold=null;this.pasteKeyHeld=false;this.metaHeld=false;this.surface=surface;this.client=client;this.Guacamole=Guacamole;this.onPause=onPause;this.onFailure=onFailure;
     this.serverKeysyms=Object.freeze({...keysyms});this.keysyms={...keysyms};
     this.clock=clock;this.schedule=schedule;this.cancel=cancel;this.pointerSurface=pointerSurface;this.scrollWindowStart=-Infinity;this.scrollClicks=0;this.droppedWheelPress=false;
     this.pixelsPerClick=SCROLL_SPEEDS[DEFAULT_SCROLL_SPEED];this.wheelPixels=0;this.wheelTokens=WHEEL_BURST;this.wheelStamp=-Infinity;this.wheelTimer=null;this.wheelPoint={x:0,y:0};
@@ -62,6 +65,13 @@ export class RemoteInput {
       // Mac first. Guacamole.Keyboard never sees this V, so it is not typed early and the browser's paste default is kept.
       if(this.onPasteText&&this.active()&&e.code==='KeyV'&&e.metaKey&&!e.ctrlKey&&!e.altKey&&!e.shiftKey&&!e.repeat&&!this.pasteHold) {
         e.stopImmediatePropagation();this.pasteKeyHeld=true;this.pasteHold={timer:this.schedule(()=>this.settlePaste(''),PASTE_WAIT_MS)};return;
+      }
+      // Windows · Left Alt → Command: the browser fires no paste event for Alt+V, so the local text is read once from this key press.
+      if(this.onPasteText&&this.active()&&this.leftAltCommand()&&e.code==='KeyV'&&e.altKey&&!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&!e.repeat&&!this.altGraph&&!this.pasteHold) {
+        e.stopImmediatePropagation();e.preventDefault();this.pasteKeyHeld=true;
+        const hold={timer:this.schedule(()=>this.settlePaste('',hold),CLIPBOARD_READ_WAIT_MS)};this.pasteHold=hold;
+        let read;try{read=Promise.resolve(this.readClipboard());}catch(error){read=Promise.reject(error);}
+        read.then(text=>this.settlePaste(typeof text==='string'?text:'',hold),()=>this.settlePaste('',hold));return;
       }
       // Keep a usable browser keyboard escape, without forwarding a half-owned chord.
       if(e.code==='Escape' && e.shiftKey){e.stopImmediatePropagation();e.preventDefault();this.pause();surface.blur();}
@@ -258,11 +268,15 @@ export class RemoteInput {
     this.run(()=>this.client.sendMouseState(this.pointer,true));
   }
   start(mode){this.mode=mode;this.enabled=false;this.surface.setAttribute?.('data-mode',mode);this.onPause(mode==='view'?t('input.viewOnly'):t('input.clickToControl'));}
+  /** True while physical Left Alt stands in for Command (Windows · Left Alt → Command profile). */
+  leftAltCommand(){return this.keys.profile==='windows-alt-command'&&this.leftAltPhysical;}
+  /** True while the user is holding the key that acts as Command on the Mac. */
+  commandHeld(){return this.metaHeld||this.leftAltCommand();}
   /** Ends a held Command+V: send the local text first (when there is any), then the V that pastes it. Nothing is queued or replayed. */
-  settlePaste(text){
-    const hold=this.pasteHold;if(!hold)return;
+  settlePaste(text,expected=this.pasteHold){
+    const hold=this.pasteHold;if(!hold||hold!==expected)return;
     this.pasteHold=null;this.cancel(hold.timer);
-    const paste=()=>{if(this.active()&&this.metaHeld)this.run(()=>{this.keys.down('paste:v','keysym:118',{physical:false});this.keys.up('paste:v');});};
+    const paste=()=>{if(this.active()&&this.commandHeld())this.run(()=>{this.keys.down('paste:v','keysym:118',{physical:false});this.keys.up('paste:v');});};
     if(text===''){paste();return;}   // nothing textual locally (or no paste event): behave like a plain Command+V on the Mac
     let sent;try{sent=this.onPasteText(text);}catch(error){sent=Promise.reject(error);}
     Promise.resolve(sent).then(paste,error=>this.onPause(t(error?.message==='CLIPBOARD_TOO_LARGE'?'clipboard.tooLarge':'input.pasteFailed')));

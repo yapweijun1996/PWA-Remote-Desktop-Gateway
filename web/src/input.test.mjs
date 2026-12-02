@@ -178,6 +178,48 @@ test('Only a plain Command+V is intercepted, and only when automatic paste is en
   assert.equal(off.timers.size,0);assert.deepEqual(off.reachedGuacamole,['MetaLeft','KeyV'],'the VNC path is unchanged');
 });
 
+function altPasteFixture(readClipboard,onPasteText=async()=>{}) {
+  const f=pasteFixture(onPasteText);f.input.dispose();
+  globalThis.window=new EventTarget();const surface=new EventTarget();globalThis.document=new EventTarget();document.hidden=false;document.activeElement=surface;surface.blur=()=>{};surface.focus=()=>{};
+  class Keyboard{reset(){}}
+  class State{constructor(x,y,left,middle,right,up,down){Object.assign(this,{x,y,left,middle,right,up,down});}}
+  class Mouse{static State=State;onEach(){}}Mouse.Touchpad=Mouse;
+  const transitions=[],timers=new Map();let timerId=0;
+  const input=new RemoteInput({surface,client:{sendKeyEvent:(down,key)=>transitions.push([key,down]),sendMouseState:()=>{}},Guacamole:{Keyboard,Mouse},profile:'windows-alt-command',keysyms,
+    onPause:()=>{},onFailure:error=>{throw new Error(error);},onPasteText,readClipboard,
+    schedule:fn=>{timers.set(++timerId,fn);return timerId;},cancel:id=>timers.delete(id)});
+  input.start('control');input.enabled=true;
+  const reachedGuacamole=[];surface.addEventListener('keydown',e=>reachedGuacamole.push(e.code));
+  const key=(type,code,keyName,extra={})=>{const e=Object.assign(new Event(type,{cancelable:true}),{code,key:keyName,metaKey:false,ctrlKey:false,altKey:false,shiftKey:false,repeat:false,getModifierState:()=>false},extra);surface.dispatchEvent(e);return e;};
+  const runTimers=()=>{for(const [id,fn] of [...timers]){timers.delete(id);fn();}};
+  return {input,surface,transitions,timers,reachedGuacamole,key,runTimers,settle:()=>new Promise(resolve=>setImmediate(resolve))};
+}
+test('Windows Left Alt → Command: Left Alt+V reads the local clipboard once, sends it first, then pastes',async()=>{
+  const sent=[];let reads=0;const f=altPasteFixture(async()=>{reads++;return 'from windows 你好';},async text=>{sent.push(text);});
+  f.key('keydown','AltLeft','Alt',{altKey:true});const down=f.key('keydown','KeyV','v',{altKey:true});
+  assert.equal(down.defaultPrevented,true,'Alt+V has no browser paste default to keep');
+  assert.deepEqual(f.reachedGuacamole,['AltLeft'],'the held V never reaches the normal key path');
+  await f.settle();assert.equal(reads,1);assert.deepEqual(sent,['from windows 你好']);
+  await f.settle();assert.deepEqual(f.transitions,[[118,1],[118,0]]);assert.equal(f.timers.size,0);
+});
+test('Left Alt+V falls back to a plain Command+V when the read is refused, and only once if the timer already fired',async()=>{
+  const sent=[];const f=altPasteFixture(async()=>{throw new Error('NotAllowedError');},async text=>{sent.push(text);});
+  f.key('keydown','AltLeft','Alt',{altKey:true});f.key('keydown','KeyV','v',{altKey:true});await f.settle();
+  assert.deepEqual(sent,[]);assert.deepEqual(f.transitions,[[118,1],[118,0]]);
+  let resolve;const g=altPasteFixture(()=>new Promise(r=>{resolve=r;}),async text=>{sent.push(text);});
+  g.key('keydown','AltLeft','Alt',{altKey:true});g.key('keydown','KeyV','v',{altKey:true});g.runTimers();
+  assert.deepEqual(g.transitions,[[118,1],[118,0]]);resolve('late');await g.settle();await g.settle();
+  assert.deepEqual(g.transitions,[[118,1],[118,0]],'a late read never pastes twice');assert.deepEqual(sent,[]);
+});
+test('Alt+V is not intercepted for Right Alt, AltGr, or other profiles, so Control and Option semantics stay',()=>{
+  const f=altPasteFixture(async()=>'x');
+  f.key('keydown','AltRight','Alt',{altKey:true});f.key('keydown','KeyV','v',{altKey:true});
+  assert.equal(f.timers.size,0,'Right Alt stays Option');
+  const g=pasteFixture(async()=>{});g.key('keydown','AltLeft','Alt',{altKey:true});g.key('keydown','KeyV','v',{altKey:true});
+  assert.equal(g.timers.size,0,'mac-native Left Alt stays Option');
+  g.key('keydown','ControlLeft','Control',{ctrlKey:true});g.key('keydown','KeyV','v',{ctrlKey:true});assert.equal(g.timers.size,0,'Control+V stays Control');
+});
+
 test('A plain V (no Command) is typed normally and its key-up is never swallowed, so the key cannot stick',()=>{
   const f=pasteFixture(async()=>{});const up=[];f.surface.addEventListener('keyup',e=>up.push(e.code));
   f.key('keydown','KeyV','v');assert.equal(f.timers.size,0,'a plain V is not held back');assert.deepEqual(f.reachedGuacamole,['KeyV']);

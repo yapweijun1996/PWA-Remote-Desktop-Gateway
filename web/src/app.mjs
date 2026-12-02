@@ -8,6 +8,7 @@ import {setupPreferences,loadTouchMode,saveTouchMode} from './preferences.mjs';
 import {NetworkHealth,connectionAssessment} from './connection-health.mjs';
 import {setupSoftKeyboard} from './soft-keyboard.mjs';
 import {setupMobileControls} from './mobile-controls.mjs';
+import {ClipboardMirror} from './clipboard-mirror.mjs';
 
 const $=id=>document.getElementById(id),api=new GatewayAPI();
 let adapter=null,desktopIntentId=null,recoveryIntentId=null,device=null,diag=null,nodeId='',epoch=0,busy=false,update=null,updateSetup=false;
@@ -16,6 +17,11 @@ const desktopBlockedMessage='notice.desktopBlocked';
 const platform=/Mac/.test(navigator.platform)?'mac':'windows';
 const messages=new Map();
 let diagnosticsRequest=0,clipboardActivity=0;
+// Text copied on the Mac is mirrored to this computer's clipboard; a refused write is retried on the next key press, click or focus.
+const clipboardMirror=new ClipboardMirror({write:text=>navigator.clipboard.writeText(text),gestureTarget:document,focusTarget:window,onStatus:(status,reason)=>{
+  const key={copied:'clipboard.autoCopied',pending:'clipboard.autoCopyPending',refused:'clipboard.autoCopyRefused'}[status];
+  setMessage('clipboardStatus',key,{reason:reason??''});if(status!=='copied'){$('inputStatus').textContent=t(key,{reason:reason??''});$('inputStatus').title=$('inputStatus').textContent;}
+}});
 let activeDisplayQuality=null,metricsTimer=null,latencyRequest=0;
 const networkHealth=new NetworkHealth();let nextNetworkProbe=0;
 const displayQualities=['low','balanced','clear'];
@@ -136,7 +142,7 @@ function clearPrivate(){
   clearCredentialInput();desktopIntentId=null;recoveryIntentId=null;$('recoverConnection').hidden=true;diag=null;$('credentialSetup').hidden=true;$('changeCredential').hidden=true;
   messages.delete($('credentialStatus'));$('credentialStatus').textContent='';$('trustedDevicesBtn').hidden=true;$('workspaceTrustedDevices').hidden=true;$('trustedDevicesList').replaceChildren();messages.delete($('trustedDevicesStatus'));$('trustedDevicesStatus').textContent='';
   workspaceLayout(false);
-  adapter?.disconnect();adapter=null;device=null;$('localText').value='';$('remoteText').value='';setMessage('clipboardStatus','app.clipboardStatus.clipboard_cleared');
+  adapter?.disconnect();adapter=null;device=null;$('localText').value='';$('remoteText').value='';clipboardMirror.clear();setMessage('clipboardStatus','app.clipboardStatus.clipboard_cleared');
   $('surface').replaceChildren();$('deviceList').replaceChildren();messages.delete($('diagnostics'));$('diagnostics').textContent='';$('history').replaceChildren();
   for(const d of document.querySelectorAll('dialog[open]'))d.close();
   $('workspace').hidden=true;$('launcher').hidden=false;$('prepare').hidden=true;pruneMessages();renderBackend();
@@ -246,7 +252,7 @@ async function end(reason='READY',message){
   clearNetworkMeasurements();
   softKeyboard.close();
   const intentId=desktopIntentId;desktopIntentId=null;const request=++epoch;busy=true;
-  clearCredentialInput();adapter?.disconnect();adapter=null;$('surface').replaceChildren();$('localText').value='';$('remoteText').value='';
+  clearCredentialInput();adapter?.disconnect();adapter=null;$('surface').replaceChildren();$('localText').value='';$('remoteText').value='';clipboardMirror.clear();
   for(const d of document.querySelectorAll('dialog[open]'))d.close();
   setMessage('clipboardStatus','clipboard.cleared');
   messages.delete($('diagnostics'));$('diagnostics').textContent='';$('history').replaceChildren();pruneMessages();
@@ -298,8 +304,8 @@ async function connect(){
       onReady:capabilities=>{if(request!==epoch||adapter!==connectingAdapter)return;applyCapabilities(capabilities);adapter.input?.setTouchMode(touchMode);},
       onState:value=>{if(request!==epoch||adapter!==connectingAdapter)return;state(value);if(value==='CONNECTED'){adapter.input?.setTouchMode(touchMode);busy=false;syncConnectButton();}},onFailure:reason=>{if(request===epoch&&adapter===connectingAdapter)void end(reason,'connection.'+reason);},onInput:message=>{if(request!==epoch||adapter!==connectingAdapter)return;$('inputStatus').textContent=message;$('inputStatus').title=message;for(const b of document.querySelectorAll('[aria-pressed]'))b.setAttribute('aria-pressed','false');},
       onClipboard:text=>{if(request!==epoch||adapter!==connectingAdapter)return;$('remoteText').value=text;setMessage('clipboardStatus','app.clipboardStatus.received_text_held_in_memory_copy');
-        // Host agent: text copied on the Mac is also copied here. Browsers may refuse without a user gesture (Safari); the Copy button remains.
-        if(connectingAdapter.backend==='agent'&&navigator.clipboard?.writeText)navigator.clipboard.writeText(text).then(()=>{if(request===epoch&&adapter===connectingAdapter)setMessage('clipboardStatus','clipboard.autoCopied');},()=>{});}});
+        // Host agent: text copied on the Mac is also copied here. A browser refusal (no focus or gesture) is retried by ClipboardMirror; the Copy button remains.
+        if(connectingAdapter.backend==='agent'&&navigator.clipboard?.writeText)clipboardMirror.offer(text);}});
     adapter=connectingAdapter;adapter.connect(intent.intentId,$('mode').value);renderBackend();
     if(engine==='vnc'){adapter.input?.setScrollSpeed($('scrollSpeed').value);adapter.input?.setCommandKey($('commandKey').value);applyCapabilities({control:$('mode').value==='control',clipboard});}
     // The agent decides what it really grants once it answers; nothing is claimed before that.

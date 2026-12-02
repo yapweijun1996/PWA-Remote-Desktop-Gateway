@@ -48,8 +48,8 @@
     },
     "guacd-builder-arm64": {
       "path": "deployment/deb-locks/guacd-builder-arm64.lock",
-      "sha256": "68eea13cc531b01d283021c6112812b3a63af61910d1cd16e220666d260721f1",
-      "artifacts": 163,
+      "sha256": "3a26f02faf761ceee3fab6262edcc540bfb28d07eb2ce33fc92b43abbf4d225d",
+      "artifacts": 167,
       "sourceRepositories": [
         "https://ports.ubuntu.com/ubuntu-ports",
         "https://ports.ubuntu.com/ubuntu-ports"
@@ -68,7 +68,7 @@
     },
     "guacd-runtime-arm64": {
       "path": "deployment/deb-locks/guacd-runtime-arm64.lock",
-      "sha256": "637bbb41d6a8acee7623344ffe5e5900ce2eceb70b98fdd2a8329e72262f0a10",
+      "sha256": "b70774af61bbb7be6396da5ed65a2bd433a862df0757e68bf80cb9eb2fa9afca",
       "artifacts": 32,
       "sourceRepositories": [
         "https://ports.ubuntu.com/ubuntu-ports",
