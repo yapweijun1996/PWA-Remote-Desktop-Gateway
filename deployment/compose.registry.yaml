@@ -1,0 +1,7 @@
+# Multi-device mode overlay (docs/20). Use together with compose.owner-setup.yaml (and compose.agent.yaml if the local agent stays).
+# Off unless the private environment file says `RDG_DEVICE_REGISTRY_ENABLED=true`. When on, the gateway serves two identity-free
+# routes for dial-in agents (`POST /agent/pair`, WebSocket `/agent/connect`); the edge must bypass Access for `/agent/*` only.
+services:
+  gateway:
+    environment:
+      RDG_DEVICE_REGISTRY_ENABLED: ${RDG_DEVICE_REGISTRY_ENABLED:-false}
