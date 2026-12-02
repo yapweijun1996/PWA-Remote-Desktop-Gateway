@@ -220,3 +220,9 @@ Owner decisions: **D3 = option 1** (path bypass for `/agent/*`, gateway verifies
 - `agent/macos/build.sh` accepts `RDG_AGENT_BUNDLE_ID`, `RDG_AGENT_APP_NAME`, `RDG_AGENT_APP_DIR`; a second bundle `com.rdg.local.agent.dial` ("RDG Agent Dial") was built into `.tools/agent-dial/` and launched with `open … --args --dial`. The installed listener agent was not rebuilt or restarted.
 - Evidence: pairing code issued by `POST /api/registry/pairing-codes` (201) from an Access-authenticated page; `--pair` against the public hostname stored a 0600 identity; `GET /api/registry/devices` showed the device `UNKNOWN` before the agent ran and `ONLINE` after the signed handshake over `wss` through Cloudflare.
 - NOT VERIFIED: Screen Recording and Accessibility for the new bundle (owner grant pending), a browser session with video and input, end, revoke, autostart in dial mode.
+
+## Update 2026-12-02 (M1 step 4, partial): first real session to a registered device
+- Screen Recording granted to "RDG Agent Dial" by the owner; agent restarted in `--dial` mode.
+- Evidence from an Access-authenticated page (intent `backend: agent`, device `dev_…`, WebSocket `/ws/agent/{intentId}`): view session → `ready`, `config` (1920×1080, `avc1.4D0028`), `status`, 190 binary frames / 439 kB in 7 s, clean close 1000, device back to `ONLINE`. Control session → `ready` with `control:false`, `controlReason: ACCESSIBILITY_NOT_PERMITTED` (fails closed to view only), 200 frames.
+- Negative checks on the live gateway: second intent for the same device while one is pending → 409 `CONTROL_BUSY`; unknown `dev_` id → 404 `DEVICE_UNKNOWN`; registered device without `backend: agent` → 400 `INVALID_REQUEST`.
+- NOT VERIFIED: input over dial-out (Accessibility grant pending), clipboard, revoke on the live gateway, autostart in dial mode, the PWA UI path (no device list UI yet).
