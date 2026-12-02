@@ -1,0 +1,44 @@
+package com.rdg;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import javax.servlet.http.*;
+import java.io.IOException;
+import java.util.*;
+
+/**
+ * Browser side of the device registry: mint a pairing code, list and revoke the signed-in owner's devices. It sits behind the
+ * normal gateway filter (verified identity, session, CSRF, origin). The agent-side redeem call is deliberately NOT mounted here:
+ * how `/agent/*` authenticates is owner decision D3.
+ */
+final class DeviceRegistryServlet extends HttpServlet {
+    private final DeviceRegistry registry;private final DeviceHub hub;
+    DeviceRegistryServlet(DeviceRegistry registry,DeviceHub hub){this.registry=registry;this.hub=hub;}
+    private static void send(HttpServletResponse r,int code,Object value)throws IOException{r.setStatus(code);r.setContentType("application/json;charset=UTF-8");Config.JSON.writeValue(r.getOutputStream(),value);}
+    @Override protected void service(HttpServletRequest request,HttpServletResponse response)throws IOException {
+        try {
+            String subject=((AccessVerifier.Identity)request.getAttribute("identity")).subject();
+            String path=request.getRequestURI(),method=request.getMethod();
+            if(path.equals("/api/registry/devices")&&method.equals("GET")) {
+                var list=new ArrayList<Map<String,Object>>();
+                for(var d:registry.list(subject))list.add(Map.of("id",d.id(),"label",d.label(),"targetOs",d.targetOs(),"status",hub.status(d.id()),"createdAt",d.createdAt().toString()));
+                send(response,200,list);
+            }else if(path.equals("/api/registry/pairing-codes")&&method.equals("POST")) {
+                JsonNode b=body(request);Config.fields(b,Set.of("label","targetOs"));
+                var pairing=registry.issue(subject,text(b,"label"),text(b,"targetOs"));
+                send(response,201,Map.of("code",pairing.code(),"expiresAt",pairing.expiresAt().toString()));
+            }else if(path.startsWith("/api/registry/devices/")&&method.equals("DELETE")) {
+                String id=path.substring("/api/registry/devices/".length());
+                if(!id.matches("dev_[0-9a-f]{24}"))throw new Failure(404,"DEVICE_NOT_FOUND");
+                hub.revoke(subject,id);send(response,200,Map.of("revoked",true));
+            }else throw new Failure(404,"NOT_FOUND");
+        }catch(Failure f){GatewayFilter.error(response,f);}
+        catch(Exception e){GatewayFilter.error(response,new Failure(500,"INTERNAL_ERROR"));}
+    }
+    private static String text(JsonNode n,String key){if(!n.path(key).isTextual()||n.path(key).textValue().length()>80)throw new Failure(400,"INVALID_REQUEST");return n.path(key).textValue();}
+    private static JsonNode body(HttpServletRequest r)throws IOException {
+        if(!GatewayFilter.json(r))throw new Failure(415,"INVALID_REQUEST");
+        byte[] bytes=r.getInputStream().readNBytes(1025);if(bytes.length>1024)throw new Failure(413,"INVALID_REQUEST");
+        try{JsonNode n=Config.JSON.readTree(bytes);if(n==null||!n.isObject())throw new Failure(400,"INVALID_REQUEST");return n;}
+        catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new Failure(400,"INVALID_REQUEST");}
+    }
+}

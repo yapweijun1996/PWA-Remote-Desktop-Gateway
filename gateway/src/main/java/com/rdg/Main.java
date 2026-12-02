@@ -14,11 +14,12 @@ import java.util.concurrent.*;
 
 public final class Main {
     static final class Runtime implements AutoCloseable {
-        final Tomcat tomcat;final Sessions sessions;final Audit audit;final ScheduledExecutorService timer;final TrustedDeviceStore trusted;
+        final Tomcat tomcat;final Sessions sessions;final Audit audit;final ScheduledExecutorService timer;final TrustedDeviceStore trusted;final DeviceRegistry registry;final DeviceHub hub;
         Runtime(Config c,AccessVerifier verifier,GuacdConnector connector) throws Exception {this(c,verifier,connector,Clock.systemUTC(),System::nanoTime);}
         Runtime(Config c,AccessVerifier verifier,GuacdConnector connector,Clock clock,java.util.function.LongSupplier ticker) throws Exception {this(c,verifier,connector,clock,ticker,null);}
-        Runtime(Config c,AccessVerifier verifier,GuacdConnector connector,Clock clock,java.util.function.LongSupplier ticker,TrustedDeviceStore trusted) throws Exception {
-            this.trusted=trusted;
+        Runtime(Config c,AccessVerifier verifier,GuacdConnector connector,Clock clock,java.util.function.LongSupplier ticker,TrustedDeviceStore trusted) throws Exception {this(c,verifier,connector,clock,ticker,trusted,null);}
+        Runtime(Config c,AccessVerifier verifier,GuacdConnector connector,Clock clock,java.util.function.LongSupplier ticker,TrustedDeviceStore trusted,DeviceRegistry registry) throws Exception {
+            this.trusted=trusted;this.registry=registry;this.hub=registry==null?null:new DeviceHub(registry,clock);
             audit=new Audit(c.stateDir(),clock,c.nodeId());sessions=new Sessions(c,clock,ticker,audit);sessions.useTrustedStore(trusted);
             tomcat=new Tomcat();tomcat.setBaseDir(c.stateDir().resolve("runtime").toString());tomcat.setPort(c.listenPort());
             tomcat.getConnector().setProperty("address",c.listenAddress());tomcat.getConnector().setProperty("maxThreads","24");
@@ -35,6 +36,10 @@ public final class Main {
                 context.addServletMappingDecoded("/login","login");context.addServletMappingDecoded("/login/","login");
                 Tomcat.addServlet(context,"trusted-devices",new TrustedDevicesServlet(trusted,sessions));
                 context.addServletMappingDecoded("/api/trusted-devices","trusted-devices");context.addServletMappingDecoded("/api/trusted-devices/*","trusted-devices");
+            }
+            if(registry!=null) {
+                Tomcat.addServlet(context,"device-registry",new DeviceRegistryServlet(registry,hub));
+                context.addServletMappingDecoded("/api/registry/*","device-registry");
             }
             Tomcat.addServlet(context,"static",new StaticServlet(c.webDir()));context.addServletMappingDecoded("/","static");
             context.addServletContainerInitializer(new WsSci(),null);
@@ -61,9 +66,10 @@ public final class Main {
             tomcat.start();
             timer=Executors.newSingleThreadScheduledExecutor(r->{Thread t=new Thread(r,"rdg-expiry");t.setDaemon(true);return t;});
             timer.scheduleAtFixedRate(sessions::tick,250,250,TimeUnit.MILLISECONDS);
+            if(hub!=null)timer.scheduleAtFixedRate(hub::sweep,1,1,TimeUnit.SECONDS);
         }
         int port(){return tomcat.getConnector().getLocalPort();}
-        public void close() throws Exception{timer.shutdownNow();sessions.close();tomcat.stop();tomcat.destroy();audit.close();if(trusted!=null)trusted.close();}
+        public void close() throws Exception{timer.shutdownNow();sessions.close();tomcat.stop();tomcat.destroy();audit.close();if(trusted!=null)trusted.close();if(registry!=null)registry.close();}
     }
     public static void main(String[] args) {
         // Third-party log messages may include protocol/upstream details. Use only bounded app audit.
@@ -95,7 +101,10 @@ public final class Main {
                 if(!config.credentialSetupEnabled())throw new IllegalArgumentException("Trusted devices require explicit owner setup");
                 trusted=new TrustedDeviceStore(config.stateDir().resolve("trusted-devices"),config.credentialStore().keyFile(),config.nodeId(),config.ownerEmail(),config.ownerSubject(),clock);
             }
-            Runtime runtime=new Runtime(config,new AccessVerifier(config,clock),new GuacdConnector(config),clock,System::nanoTime,trusted);
+            String registryFlag=System.getenv().getOrDefault("RDG_DEVICE_REGISTRY_ENABLED","false");
+            if(!Set.of("true","false").contains(registryFlag))throw new IllegalArgumentException("Invalid device registry policy");
+            DeviceRegistry registry=registryFlag.equals("true")?new DeviceRegistry(config.stateDir().resolve("device-registry"),clock):null;
+            Runtime runtime=new Runtime(config,new AccessVerifier(config,clock),new GuacdConnector(config),clock,System::nanoTime,trusted,registry);
             java.lang.Runtime.getRuntime().addShutdownHook(new Thread(()->{try{runtime.close();}catch(Exception ignored){}}));
             System.out.println("RDG gateway ready; public/real-target acceptance requires operator verification.");
             runtime.tomcat.getServer().await();
