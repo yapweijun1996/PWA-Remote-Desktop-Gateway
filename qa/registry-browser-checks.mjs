@@ -24,7 +24,7 @@ const until=async(condition,name,ms=8000)=>{const end=Date.now()+ms;while(Date.n
 const id=n=>'dev_'+String(n).padStart(24,'0');
 
 // ---- registry test double -------------------------------------------------------------------------------------------
-const double={enabled:false,listFails:false,devices:[],pairing:{ttlMs:600000,status:201,code:'E2PXBHGF7H'},pairingBodies:[],revoked:[],intentBodies:[],revokeSocket:false};
+const double={enabled:false,listFails:false,devices:[],pairing:{ttlMs:600000,status:201,code:'ABCDE23456'},pairingBodies:[],revoked:[],intentBodies:[],revokeSocket:false};
 let localId=null;
 const json=(route,status,body)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(body)});
 await page.route('**/api/diagnostics',async route=>{const response=await route.fetch(),body=await response.json();if(double.enabled)body.deviceRegistryEnabled=true;await json(route,200,body);});
@@ -122,22 +122,22 @@ try {
   double.pairing={status:429,failure:'PAIRING_LIMIT'};await page.locator('#newDeviceLabel').fill('Studio Mac');await page.locator('#createPairing').click();
   await until(async()=>(await page.locator('#addDeviceStatus').innerText()).includes('Too many unused'),'limit message');
   check(await page.locator('#pairingPanel').isHidden(),'A refused request shows no code');
-  double.pairing={status:201,code:'E2PXBHGF7H',ttlMs:600000};await page.locator('#createPairing').click();
+  double.pairing={status:201,code:'ABCDE23456',ttlMs:600000};await page.locator('#createPairing').click();
   await until(()=>page.locator('#pairingPanel').isVisible(),'pairing panel');
   check(JSON.stringify(double.pairingBodies.at(-1))===JSON.stringify({label:'Studio Mac',targetOs:'macos'}),'The pairing request carries only the label and the system');
-  check((await page.locator('#pairingCode').innerText())==='E2PXB HGF7H','The code is shown in two groups');
-  check((await page.locator('#pairingCommand').innerText())===`rdg-agent --pair --gateway ${url}`&&!(await page.locator('#pairingCommand').innerText()).includes('E2PXB'),'The command names this gateway and never carries the code');
+  check((await page.locator('#pairingCode').innerText())==='ABCDE 23456','The code is shown in two groups');
+  check((await page.locator('#pairingCommand').innerText())===`rdg-agent --pair --gateway ${url}`&&!(await page.locator('#pairingCommand').innerText()).includes('ABCDE'),'The command names this gateway and never carries the code');
   check(/^Expires in (10:00|9:5\d)$/.test(await page.locator('#pairingExpiry').innerText()),'The expiry counts down');
   await page.locator('#copyPairingCode').click();
-  await until(async()=>(await page.evaluate(()=>navigator.clipboard.readText()))==='E2PXBHGF7H','code copied');
-  check(!await page.evaluate(()=>JSON.stringify({...localStorage})+JSON.stringify({...sessionStorage})+location.href).then(text=>text.includes('E2PXBHGF7H')),'The code is not placed in storage or the address');
+  await until(async()=>(await page.evaluate(()=>navigator.clipboard.readText()))==='ABCDE23456','code copied');
+  check(!await page.evaluate(()=>JSON.stringify({...localStorage})+JSON.stringify({...sessionStorage})+location.href).then(text=>text.includes('ABCDE23456')),'The code is not placed in storage or the address');
   await page.locator('#addDeviceDialog [data-close]').click();
   await until(async()=>(await page.locator('#pairingCode').textContent())==='','Closing the dialog removes the code from the page',2000);   // the dialog's close event is asynchronous
-  check(!(await page.content()).includes('E2PXB'),'No copy of the code stays anywhere in the document');
-  await page.locator('#addDevice').click();await page.locator('#newDeviceLabel').fill('Studio Mac');double.pairing={status:201,code:'JYVPN65XW4',ttlMs:2500};await page.locator('#createPairing').click();
+  check(!(await page.content()).includes('ABCDE'),'No copy of the code stays anywhere in the document');
+  await page.locator('#addDevice').click();await page.locator('#newDeviceLabel').fill('Studio Mac');double.pairing={status:201,code:'QRSTU78923',ttlMs:2500};await page.locator('#createPairing').click();
   await until(async()=>(await page.locator('#addDeviceStatus').innerText()).includes('expired'),'expiry message',6000);
   check((await page.locator('#pairingCode').textContent())===''&&await page.locator('#addDeviceForm').isVisible(),'An expired code is removed and the form returns');
-  double.pairing={status:201,code:'E2PXBHGF7H',ttlMs:600000};await page.locator('#createPairing').click();await until(()=>page.locator('#pairingPanel').isVisible(),'second pairing panel');
+  double.pairing={status:201,code:'ABCDE23456',ttlMs:600000};await page.locator('#createPairing').click();await until(()=>page.locator('#pairingPanel').isVisible(),'second pairing panel');
   double.devices=[...double.devices,{id:id(9),label:'Studio Mac',targetOs:'macos',status:'UNKNOWN'}];
   await until(async()=>(await page.locator('#addDeviceStatus').innerText()).includes('“Studio Mac” is paired'),'paired message',9000);
   check((await page.locator('#pairingCode').textContent())===''&&await page.locator('#pairingPanel').isHidden(),'The code is removed once the device is paired');

@@ -29,17 +29,17 @@ test('An unchanged poll is detected so the cards are not rebuilt',()=>{
 });
 test('A pairing answer needs a well-formed code and a future expiry',()=>{
   const now=Date.parse('2026-12-02T10:00:00Z');
-  assert.deepEqual(pairingOffer({code:'E2PXBHGF7H',expiresAt:'2026-12-02T10:10:00Z'},now),{code:'E2PXBHGF7H',expiresAt:now+600000});
-  for(const bad of [{code:'e2pxbhgf7h',expiresAt:'2026-12-02T10:10:00Z'},{code:'E2PXBHGF7',expiresAt:'2026-12-02T10:10:00Z'},{code:'E2PXBHGF7H',expiresAt:'2026-12-02T09:59:59Z'},{code:'E2PXBHGF7H',expiresAt:'soon'},{code:'E2PXBHGF10',expiresAt:'2026-12-02T10:10:00Z'},null,{}])
+  assert.deepEqual(pairingOffer({code:'ABCDE23456',expiresAt:'2026-12-02T10:10:00Z'},now),{code:'ABCDE23456',expiresAt:now+600000});
+  for(const bad of [{code:'abcde23456',expiresAt:'2026-12-02T10:10:00Z'},{code:'ABCDE2345',expiresAt:'2026-12-02T10:10:00Z'},{code:'ABCDE23456',expiresAt:'2026-12-02T09:59:59Z'},{code:'ABCDE23456',expiresAt:'soon'},{code:'ABCDE23410',expiresAt:'2026-12-02T10:10:00Z'},null,{}])
     assert.equal(pairingOffer(bad,now),null);
   assert.equal(secondsLeft(now+600000,now),600);assert.equal(secondsLeft(now+1,now),1);assert.equal(secondsLeft(now-5,now),0);
   assert.equal(countdown(600),'10:00');assert.equal(countdown(65),'1:05');assert.equal(countdown(0),'0:00');
-  assert.equal(displayCode('E2PXBHGF7H'),'E2PXB HGF7H');
+  assert.equal(displayCode('ABCDE23456'),'ABCDE 23456');
 });
 test('The pairing command names only an https origin and never carries the code',()=>{
   assert.equal(pairingCommand('https://remote-mini.example.com'),'rdg-agent --pair --gateway https://remote-mini.example.com');
   for(const bad of ['http://remote.example.com','https://remote.example.com/path','https://remote.example.com; rm -rf ~','https://a b','',null])assert.equal(pairingCommand(bad),'');
-  assert.equal(pairingCommand('https://remote-mini.example.com').includes('E2PXBHGF7H'),false);
+  assert.equal(pairingCommand('https://remote-mini.example.com').includes('ABCDE23456'),false);
 });
 test('Labels are trimmed and bounded; only targets with a real agent can be paired',()=>{
   assert.equal(cleanLabel('  Office Mac \n'),'Office Mac');assert.equal(cleanLabel('a\u0000b'),'ab');
