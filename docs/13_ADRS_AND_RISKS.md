@@ -43,3 +43,6 @@ Result so far: modifiers, Spotlight, Chinese text and both clipboard directions 
 Exit criteria before any integration: authentication through the existing Access/trusted-device boundary, viewer in the PWA, adaptive bitrate over a real network, measured end-to-end latency, no stuck keys on network loss, recovery after sleep or restart, and an owner decision on the monthly Screen Recording prompt and signing. This changes the project's "official maintained components only" stance for the Mac side and is recorded here for that reason.
 
 No risk score or readiness percentage is assigned without test evidence.
+
+## ADR-016: single-domain, multi-device mode (2026-12-02, proposal)
+One hostname, one Free-plan Tunnel and one `cloudflared` on the central gateway host; devices identified by a server-owned Device ID and registered by agent pairing (agents dial out). Supersedes ADR-003 for the new mode only; single-node mode is unchanged. Not approved for deployment; details, stages and open decisions D1–D6 are in [20_MULTI_DEVICE_ROADMAP.md](20_MULTI_DEVICE_ROADMAP.md).

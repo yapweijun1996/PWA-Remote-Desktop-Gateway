@@ -1,0 +1,77 @@
+# 20 · Single-domain, multi-device roadmap (proposal)
+
+Status: **PROPOSAL, not implemented, not approved for deployment.** Nothing here changes a live host, the existing Tunnel or an Access policy. Each stage that touches a real host needs explicit owner approval (see AGENTS.md "Authority").
+
+## Product goal
+A browser-based remote desktop alternative:
+- **Controller side:** any browser/PWA plus Cloudflare Access Email OTP. Nothing to install.
+- **Controlled side:** a small Remote Desktop Agent on macOS, Windows or Linux, started at boot.
+- **Infrastructure:** one public hostname (`remote.yapweijun1996.com`), one Cloudflare Tunnel (Free plan) and one `cloudflared` on the central gateway host. Devices are told apart by a server-owned Device ID, never by a new domain.
+
+## Relationship to existing decisions
+- **ADR-003 (independent Mac nodes, one Tunnel route each)** is superseded *for the new multi-device mode only*. The single-node mode stays supported and unchanged.
+- **ADR-015 and `docs/19_HOST_AGENT_PROTOCOL.md`** already define a native macOS agent (ScreenCaptureKit, H.264, CGEvent input) and a validating gateway relay. This roadmap reuses that protocol and the relay rules; it changes how the agent is *reached* (agent dials out instead of the gateway dialling the Mac) and adds a device registry.
+- All invariants in `AGENTS.md` still apply (JWT on every API and WebSocket upgrade, server-owned device config, no raw arbitrary proxy, no logging of keystrokes/clipboard/screens/secrets, no queued input).
+
+## Controller flow (office, hotel or a friend's computer)
+1. Open Chrome, Edge or Safari and go to `remote.yapweijun1996.com`.
+2. Enter the Email and complete Cloudflare Access OTP.
+3. The dashboard lists only the devices this user may use.
+4. Pick a device and press **Connect**.
+Nothing is installed on the controller: no AnyDesk, VPN or `cloudflared`.
+
+Requirements that follow from using an untrusted computer:
+- **Do not offer or silently apply "Trust this browser" (doc 18, 365-day cookie) on an unknown computer.** Enrollment must be an explicit choice that defaults to off; without it the session uses short absolute and idle deadlines.
+- Provide a clear **Sign out and end session** action that revokes the gateway session and closes the remote connection; closing the tab alone must also end control after a short grace period.
+- Do not persist remote content on the controller: no screenshots, clipboard history or recordings; clipboard sync only with per-session consent and cleared on disconnect.
+- Release all modifiers and buttons on blur, hide and disconnect (AGENTS.md); no queued input.
+- Never show device addresses, ports or agent details in the dashboard or errors.
+- Device ID in the URL is a locator, not a secret; authorization is always re-checked server-side.
+- Controller hardware (a keylogger on a hotel PC) cannot be defended by the gateway; the UI should say so near Connect on an unenrolled browser.
+
+## Why one `cloudflared` only
+A hostname maps to one Tunnel. Several machines running `cloudflared` with the same Tunnel become *replicas*: Cloudflare may send a request to any of them, so "open Mac mini" could land on Windows. One Tunnel per machine would need one hostname per machine. Therefore only the central gateway host runs `cloudflared`; agents connect **outbound** to the gateway through the same hostname.
+
+```
+browser ──https/wss──▶ remote.yapweijun1996.com ──Access (OTP)──▶ Tunnel ──▶ Gateway
+agent   ──wss /agent/*──▶ same hostname ──(service token or gateway-verified device key)──▶ Gateway
+```
+- The `/agent/*` path cannot use interactive OTP. Options: an Access Service Token, or a path-level bypass **only if** the gateway itself verifies a per-device signature. Choice is an open decision (D3).
+- Free-plan limits (Access seat cap, WebSocket idle timeout, terms for sustained streaming traffic) must be checked against current Cloudflare documentation before any deployment. They are not verified here.
+
+## Device registry and pairing
+- Device records live server-side (database, not browser-controlled): `id`, `label`, `targetOS`, `ownerSubject`, `allowedUsers`, `publicKey`, `status`, `createdAt`, `revokedAt`.
+- Browser requests carry a Device ID only. They never carry host, port, protocol, token or password.
+- **Add Device** only mints a pairing code. It never accepts an address.
+- Pairing code: random, ≥ 8 characters, single use, ~10 minute expiry, bound to the signed-in Access subject, stored hashed, attempt-rate-limited.
+- The agent generates a key pair locally, sends the public key with the code, and afterwards authenticates with signatures, not the code.
+- Status is `UNKNOWN` until a real connection check passes; production never fabricates `ONLINE`.
+- Revoke closes live sessions and refuses reconnects.
+
+## Stages and evidence gates
+| Stage | Scope | Evidence required |
+| --- | --- | --- |
+| M0 | Registry schema, pairing API, agent authentication, per-user authorization | Unit and integration tests plus negative security tests (forged/absent JWT, expired or reused code, cross-user Device ID, enumeration) |
+| M1 | One macOS device end to end through reverse connection, reusing `agent/macos` and the doc 19 relay | Real-Mac run: pair, reconnect after reboot, view, control, stuck-key check |
+| M2 | Dashboard: Add Device, list, status, revoke, disconnect | Browser E2E in Chromium; Safari/iOS/Windows PWA stay BLOCKED until run on those |
+| M3 | Linux agent (capture, input, clipboard, autostart) | Real Linux host; X11 and Wayland behaviour recorded separately |
+| M4 | Windows agent (service, capture, input) | Real Windows host; UAC/secure desktop and lock screen limits documented, not hidden |
+| M5 | Hardening and distribution: signed installers, update channel, log review, PWA-update-never-interrupts-a-session | Security review, soak test |
+
+Any gate that needs hardware or accounts we do not have is reported as BLOCKED, never as complete.
+
+## Open decisions for the owner
+- **D1** Agent shape: thin (reverse an existing VNC/RDP service into Guacamole) or native capture agent (extends `agent/macos`). Recommendation: native for macOS (exists), decide per OS afterwards.
+- **D2** Registry storage: config file (simple, restart to change) or encrypted database (needed for self-service pairing). Pairing implies a database.
+- **D3** Agent authentication on `/agent/*`: Access Service Token vs. gateway-verified device key behind a path bypass.
+- **D4** Concurrent controllers per device and per user.
+- **D5** Installer signing: Apple Developer ID and Windows code-signing certificate (cost and account ownership).
+- **D6** Enrollment scope: personal devices only, or any company device (AGENTS.md currently does not authorize company-device enrollment).
+
+## Known risks
+- macOS needs Screen Recording and Accessibility permission granted by a person on the target.
+- Windows secure desktop (UAC, lock screen) needs a service-level design; a user-session agent cannot capture it.
+- Linux Wayland restricts capture and input injection; X11 is easier.
+- A pairing code or agent key is a credential that controls a computer: store hashed or in a 0600 file, never log, never send to the browser.
+- Sustained video through a Cloudflare Free plan Tunnel may meet terms or performance limits; verify first.
+- No risk score or readiness percentage is assigned without test evidence.
