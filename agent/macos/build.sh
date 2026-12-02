@@ -4,7 +4,13 @@
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 out="${1:-$here/../../.tools/agent}"
-app="$out/RDGAgent.app"
+# A second copy (for example the dial-out rehearsal) needs its own identity so macOS tracks its permissions apart
+# from the installed listener: RDG_AGENT_BUNDLE_ID, RDG_AGENT_APP_NAME and RDG_AGENT_APP_DIR override the defaults.
+bundle_id="${RDG_AGENT_BUNDLE_ID:-com.rdg.local.agent}"
+app_name="${RDG_AGENT_APP_NAME:-RDG Agent}"
+app="$out/${RDG_AGENT_APP_DIR:-RDGAgent.app}"
+case "$bundle_id" in *[!A-Za-z0-9.-]*|"") echo "invalid bundle id" >&2; exit 2;; esac
+case "$app_name" in *[!A-Za-z0-9\ -]*|"") echo "invalid app name" >&2; exit 2;; esac
 rm -rf "$app"; mkdir -p "$app/Contents/MacOS"
 swiftc -O -swift-version 5 -target arm64-apple-macos13.0 \
   -framework ScreenCaptureKit -framework VideoToolbox -framework CoreMedia -framework Network -framework AppKit -framework Carbon \
@@ -13,8 +19,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleIdentifier</key><string>com.rdg.local.agent</string>
-  <key>CFBundleName</key><string>RDG Agent</string>
+  <key>CFBundleIdentifier</key><string>$bundle_id</string>
+  <key>CFBundleName</key><string>$app_name</string>
   <key>CFBundleExecutable</key><string>rdg-agent</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.1.0-prototype</string>
@@ -22,7 +28,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>LSUIElement</key><true/>
 </dict></plist>
 PLIST
-codesign --force --sign - --identifier com.rdg.local.agent "$app"
+codesign --force --sign - --identifier "$bundle_id" "$app"
 codesign --verify --strict "$app"
 echo "built $app"
 echo "binary sha256 $(shasum -a 256 "$app/Contents/MacOS/rdg-agent" | cut -d ' ' -f1)"
