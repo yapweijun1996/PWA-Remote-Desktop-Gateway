@@ -184,3 +184,8 @@ Any gate that needs hardware or accounts we do not have is reported as BLOCKED, 
 - A pairing code or agent key is a credential that controls a computer: store hashed or in a 0600 file, never log, never send to the browser.
 - Sustained video through a Cloudflare Free plan Tunnel may meet terms or performance limits; verify first.
 - No risk score or readiness percentage is assigned without test evidence.
+
+## Update 2026-12-02 (M0 started): V1 Node spike
+- Added `spike/v1-relay/` (PROTOTYPE, run with `npm run test:spike`): pairing codes, ed25519 device authentication, Device ID routing, per-user authorization, revoke, heartbeat-derived status. 10 tests pass.
+- Proven in the prototype only: single-use hashed expiring rate-limited pairing; wrong key or unknown device refused and never `ONLINE`; foreign and missing Device IDs return the same code; two devices stay isolated under concurrency; second controller refused (D4 default of one, still an owner decision); revoke closes agent and sessions and refuses reconnect; no replay after reconnect; oversized frames close the session.
+- NOT proven: the Java `AgentRelay`, a real `wss` transport behind Cloudflare, persistence in SQLite, real agent capture/input, Free-plan limits. The Java relay change and SQLite registry are the next M0 steps.
