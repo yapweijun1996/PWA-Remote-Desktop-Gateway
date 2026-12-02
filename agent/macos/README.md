@@ -71,4 +71,16 @@ sh agent/macos/autostart.sh remove
 - Pair first; the script refuses to install without a device identity.
 - It needs a logged-in desktop session. After a reboot the agent starts when this user logs in, not at the login window.
 - The agent's stderr log is not kept in this mode (`open` with output redirection failed with LaunchServices error -10810).
-- Rebuilding the app changes its signature; macOS may ask for Screen Recording and Accessibility again.
+- Keep the installed bundle on the internal disk (for example `~/Applications/RDG/RDGAgentDial.app`): copy the built bundle with
+  `cp -R` (the signature is kept) and pass that path to `install`. A bundle on an external volume cannot start before the volume mounts.
+- Rebuilding the app changes its signature, and the old Screen Recording and Accessibility grants stop working even though
+  their switches still look on; switching them off and on is not enough. After every rebuild, clear the stale entries for this
+  bundle only, ask again, then let the owner switch both on (a system password prompt only the owner can answer):
+
+  ```sh
+  tccutil reset ScreenCapture com.rdg.local.agent.dial
+  tccutil reset Accessibility com.rdg.local.agent.dial
+  open -n -g ~/Applications/RDG/RDGAgentDial.app --args --request-permissions
+  ```
+
+  Then restart the agent. `ready` reports `control:false` with `ACCESSIBILITY_NOT_PERMITTED` while only Screen Recording is granted.

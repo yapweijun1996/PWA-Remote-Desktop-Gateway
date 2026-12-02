@@ -260,3 +260,25 @@ Review of the whole branch before merging to `main`. Four findings were fixed; n
 Evidence: gateway tests 188 run / 0 failed / 1 skipped, web unit tests 276 passed, browser suites 26 + 13 + 8 passed, agent sources compile. NOT VERIFIED live: the running gateway image and the installed agent on the Mac mini are still the builds from before this review. Rebuilding the agent changes its signature and can make macOS ask for Screen Recording and Accessibility again.
 
 Noted, not changed: an attacker can use up the global pairing limit (30 attempts per 10 minutes) and block pairing for that window. The 10-character code already makes guessing impractical, so the global limit mostly trades availability for little; it stays as the owner approved it.
+
+## Update 2026-12-02 — review fixes live on the Mac mini
+
+Owner-approved deployment of the review commit (056b2fc, merged as ff2de43).
+
+- Gateway image `sha256:193a25623fcdeeb3c0f4296e0883ee8a39a154a80f87df5e1d84c1bcea0fc8d7`; previous image `sha256:1cabe0c5…` is in the env backup `rdg.env.bak-review-1796206972`.
+- Agent rebuilt (binary sha256 `25ed87af7a80c323650af4c4180d156b59a277efb1caf4540115d14af2af738e`), copied to the internal disk at `~/Applications/RDG/RDGAgentDial.app`, autostart repointed there. The copy under `.tools/agent-dial/` on the external volume is no longer used.
+- The rebuild invalidated both privacy grants while their switches still showed on. Clearing this bundle's entries with `tccutil reset` and granting again (owner, system password) restored them; see the agent README.
+
+Evidence, through the public origin from a signed-in browser:
+
+| Check | Result |
+|---|---|
+| View of the screen | PASS: 102 video frames in 4 s, 1920x1080 |
+| Control granted | PASS: `ready` reports `control:true`, `GRANTED` |
+| Pointer input, in order | PASS: 60 moves ending at (990,620); the system cursor read (990,620) |
+| 60 moves then an immediate end | PASS: session closed 1000 and the device stayed ONLINE in 6 polls over about 4 s (the overlapping-write case) |
+| Session that fails on the agent | PASS: with Screen Recording missing the browser got `SCREEN_RECORDING_NOT_PERMITTED` and the device was ONLINE again, not held busy |
+
+Input still in flight when a session is ended is dropped, not delivered late: in the immediate-end run the cursor stopped at the 7th of 60 moves. That is the intended rule (no queued or replayed input).
+
+NOT VERIFIED: keyboard input effect, clipboard over dial-out, a real reboot, Safari and iOS, the pending-connection cap and the attempt-table bound against the live gateway (unit tests only).
