@@ -291,3 +291,10 @@ NOT VERIFIED: keyboard input effect, clipboard over dial-out, a real reboot, Saf
 ## Update 2026-12-02: legacy credential files removed
 
 Owner-approved cleanup after the listener agent was retired. The deployment no longer mounts the listener agent token (`compose.agent.yaml` and `RDG_AGENT_*` removed from the Mac mini's deploy command and env; env backup `rdg.env.bak-notoken-1796207694`), the gateway was recreated once (healthy, device ONLINE again), and then `agent.token` and the revoked identity file `device.revoked-*.json` were deleted. Only the live `device.json` remains. Rollback of the deployment change is the env backup plus the previous compose command; the deleted token cannot be restored, and re-enabling the listener mode would need a new token (`--init-token`).
+
+## Update 2026-12-02 — end of day: installer plan and open work
+
+Question raised: can the agent ship as a `.dmg` or `.exe` with an easy setup? Answer recorded here so it is not rediscovered.
+- **macOS `.dmg`: feasible, medium effort.** A small first-run window can take the gateway address and pairing code (no terminal), register the login autostart and guide the permissions. Screen Recording and Accessibility cannot be granted by an installer: the person at the Mac must switch them on and enter their password. An unsigned app is blocked by Gatekeeper on first open (right-click, Open); signing and notarization need an Apple Developer account (D5). A stable signature would also stop every update from invalidating the grants.
+- **Windows `.exe`/`.msi`: not possible yet.** There is no Windows agent (M4); lock screen and UAC need a service-level design, and a code-signing certificate is a separate cost.
+- Owner decision: do this later. The work list and the decisions needed are in [task.md](../task.md).

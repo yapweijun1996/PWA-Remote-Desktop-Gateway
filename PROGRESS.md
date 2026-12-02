@@ -6,6 +6,8 @@ M0 (registry, pairing, device authentication), M1 (one macOS device over a dial-
 
 Verification: gateway 188 tests (0 failed, 1 skipped), web 276, browser suites 26 + 13 + 8; live session through the public origin showed 102 frames in 4 s, `control:true`, ordered pointer input and the device staying ONLINE after a burst of input followed by an immediate end. NOT VERIFIED: keyboard effect, clipboard over dial-out, real reboot with autostart, Safari/iOS, a second network, Cloudflare Free limits. M3–M5 (Linux, Windows, distribution) are not started. Details and dated evidence: `docs/20_MULTI_DEVICE_ROADMAP.md`.
 
+Open work and owner decisions (installer, second Mac, remaining verification) are listed in `task.md`; adding another Mac today is described in `docs/21_ADD_A_MAC.md`.
+
 ## Workspace layout refinement — 2026-10-04
 
 The owner requested implementation of the approved compact workspace image, followed by a commit and merge into local `main`. Work is prepared on `codex/compact-workspace-ui` from `f9a069b`. One shared header replaces the connected brand/toolbars; secondary controls move into an accessible disclosure. Release all and End session remain visible, and fullscreen includes the header. Windows keyboard profiles, optional clipboard consent, server session cleanup and authentication contracts are preserved. View-only status now survives resize/focus pause.
