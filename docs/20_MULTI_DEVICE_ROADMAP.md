@@ -184,3 +184,79 @@ Any gate that needs hardware or accounts we do not have is reported as BLOCKED, 
 - A pairing code or agent key is a credential that controls a computer: store hashed or in a 0600 file, never log, never send to the browser.
 - Sustained video through a Cloudflare Free plan Tunnel may meet terms or performance limits; verify first.
 - No risk score or readiness percentage is assigned without test evidence.
+
+## Update 2026-12-02 (M0 started): V1 Node spike
+- Added `spike/v1-relay/` (PROTOTYPE, run with `npm run test:spike`): pairing codes, ed25519 device authentication, Device ID routing, per-user authorization, revoke, heartbeat-derived status. 10 tests pass.
+- Proven in the prototype only: single-use hashed expiring rate-limited pairing; wrong key or unknown device refused and never `ONLINE`; foreign and missing Device IDs return the same code; two devices stay isolated under concurrency; second controller refused (D4 default of one, still an owner decision); revoke closes agent and sessions and refuses reconnect; no replay after reconnect; oversized frames close the session.
+- NOT proven: the Java `AgentRelay`, a real `wss` transport behind Cloudflare, persistence in SQLite, real agent capture/input, Free-plan limits. The Java relay change and SQLite registry are the next M0 steps.
+
+## Update 2026-12-02 (M0, Java): registry, pairing and device hub
+- `DeviceRegistry` (SQLite `device-registry/device-registry.sqlite`, 0600): hashed single-use pairing codes (10 min, 5 active per owner, 5 redeem attempts per source per 10 min), Ed25519 device public keys, owner stored only as a SHA-256 digest, revoke owner-only with one fixed `DEVICE_NOT_FOUND`.
+- `DeviceHub`: device-initiated handshake `hello → challenge(nonce) → proof(signature)`; status derived server-side (`UNKNOWN`/`ONLINE`/`OFFLINE`); newest verified connection wins; no queueing to an offline device; revoke drops the live connection; handshake timeout via `sweep()`. Transport-neutral (`Channel`).
+- Browser API behind the existing filter (identity, session, CSRF, origin), mounted only when `RDG_DEVICE_REGISTRY_ENABLED=true` (default off): `GET /api/registry/devices`, `POST /api/registry/pairing-codes`, `DELETE /api/registry/devices/{id}`.
+- Deliberately NOT mounted: the agent-side redeem endpoint and the agent WebSocket (`/agent/*`). Their authentication is owner decision **D3**; the filter requires a verified identity for every `/api/` path today.
+- Tests: 21 new Java tests (registry 8, hub 8, HTTP boundary 5); full Java suite 170 pass. Still NOT done: WebSocket transport for the hub, routing a browser session to a hub device (`AgentRelay` still dials one fixed agent), UI, real agent changes, Cloudflare checks.
+
+## Update 2026-12-02 (M0, Java): D3/D4 decided, dial-in transport and session routing
+Owner decisions: **D3 = option 1** (path bypass for `/agent/*`, gateway verifies the device itself), **D4 = one controller per device**, pairing rate limit = per edge address plus a global cap.
+- Identity-free routes, only when `RDG_DEVICE_REGISTRY_ENABLED=true`: `POST /agent/pair` (closed body `code`,`publicKey`; 5 attempts per source and 30 in total per 10 minutes) and WebSocket `/agent/connect` (subprotocol `rdg-device.v1`). The filter refuses anything browser-like there (Origin, Cookie, query string) and every other `/agent/*` path is 404.
+- `DeviceHub` sessions: one exclusive link per device; states `READY ⇄ SESSION → ENDING → READY`. On session end the gateway sends `{"t":"end"}` and discards late traffic until the agent answers `{"t":"ended"}` (5 s, else the connection is dropped), so frames never leak into the next session.
+- Browser sessions: `POST /api/connect-intents` accepts a registered Device ID (`dev_…`, backend `agent`) only if the signed-in subject owns it; ownership is re-checked at upgrade. `AgentRelay` then uses the hub link instead of dialling; the docs/19 messages and `AgentPolicy` validation are unchanged, `hello` carries an empty token.
+- Tests: 180 Java tests pass (31 for multi-device), including a loopback end-to-end with a disposable dial-in device.
+- NOT done / NOT VERIFIED: the Cloudflare Access bypass rule itself (no policy changed yet), the real macOS agent dialling out, UI (Add Device, device list), `/api/devices` listing registered devices, Cloudflare Free limits, any real-device run. Deployment still has the flag off.
+
+## Update 2026-12-02 (M1 started): macOS agent dial-out
+- `agent/macos`: `Session` no longer owns a socket (new `SessionLink`); listener mode is unchanged in behaviour; new `Dialer` and `DeviceIdentity` add `--pair` and `--dial` (see `agent/macos/README.md`).
+- Evidence: `RealAgentDialTest` launches the real binary against a loopback gateway: pairing (code on stdin, 0600 identity, no replace), signed handshake → `ONLINE`, session start answered with a fixed code, session end keeps the device `ONLINE` and free for the next session, killing the agent removes `ONLINE`. 181 Java tests pass. Listener-mode `security-checks.mjs` on the new build: 15 of 16 pass; "listens on 127.0.0.1 only" failed in the script while a manual `netstat` showed the listener on `127.0.0.1` only (script failure not root-caused).
+- NOT VERIFIED: capture/input over dial-out (needs the permitted, installed app build), `wss` through Cloudflare, the Access bypass rule, reboot autostart in dial mode. The installed agent on the Mac mini was not rebuilt or restarted.
+
+## Update 2026-12-02 (M1 steps 1–2): registry flag deployed, Access bypass for `/agent/*`
+- Gateway on the Mac mini redeployed with `RDG_DEVICE_REGISTRY_ENABLED=true` (overlay `deployment/compose.registry.yaml`, build `8b1a8a4c88008ed1`).
+- Owner-approved Cloudflare Access change: new self-hosted application "RDG Mac mini device agent bypass" for `remote-mini.yapweijun1996.com/agent/*` with policy "RDG device agent bypass" (Bypass, Everyone). The existing application "RDG Mac mini remote" and its owner-only policy were not changed. Rollback: delete the new application.
+- Public evidence (no Access session): `POST /agent/pair` bad body 400, unknown code 403, with query/Origin/Cookie 403; `GET /agent/pair` and `/agent/other` 404; WebSocket upgrade on `/agent/connect` without the subprotocol 404, with `rdg-device.v1` 101. Still 302 to Access: `/`, `/api/devices`, `/api/registry/devices`, `/agent`, `/agentx`, `/ws/agent/x`, and `remote.yapweijun1996.com/agent/pair`.
+- NOT VERIFIED: a full device handshake and session over `wss`, capture/input over dial-out, autostart in dial mode.
+
+## Update 2026-12-02 (M1 step 3): dial-out agent paired and ONLINE through Cloudflare
+- `agent/macos/build.sh` accepts `RDG_AGENT_BUNDLE_ID`, `RDG_AGENT_APP_NAME`, `RDG_AGENT_APP_DIR`; a second bundle `com.rdg.local.agent.dial` ("RDG Agent Dial") was built into `.tools/agent-dial/` and launched with `open … --args --dial`. The installed listener agent was not rebuilt or restarted.
+- Evidence: pairing code issued by `POST /api/registry/pairing-codes` (201) from an Access-authenticated page; `--pair` against the public hostname stored a 0600 identity; `GET /api/registry/devices` showed the device `UNKNOWN` before the agent ran and `ONLINE` after the signed handshake over `wss` through Cloudflare.
+- NOT VERIFIED: Screen Recording and Accessibility for the new bundle (owner grant pending), a browser session with video and input, end, revoke, autostart in dial mode.
+
+## Update 2026-12-02 (M1 step 4, partial): first real session to a registered device
+- Screen Recording granted to "RDG Agent Dial" by the owner; agent restarted in `--dial` mode.
+- Evidence from an Access-authenticated page (intent `backend: agent`, device `dev_…`, WebSocket `/ws/agent/{intentId}`): view session → `ready`, `config` (1920×1080, `avc1.4D0028`), `status`, 190 binary frames / 439 kB in 7 s, clean close 1000, device back to `ONLINE`. Control session → `ready` with `control:false`, `controlReason: ACCESSIBILITY_NOT_PERMITTED` (fails closed to view only), 200 frames.
+- Negative checks on the live gateway: second intent for the same device while one is pending → 409 `CONTROL_BUSY`; unknown `dev_` id → 404 `DEVICE_UNKNOWN`; registered device without `backend: agent` → 400 `INVALID_REQUEST`.
+- NOT VERIFIED: input over dial-out (Accessibility grant pending), clipboard, revoke on the live gateway, autostart in dial mode, the PWA UI path (no device list UI yet).
+
+## Update 2026-12-02 (M1 step 4 complete): input and revoke on the live gateway
+- Accessibility granted to "RDG Agent Dial" by the owner. Control session → `ready` with `control:true`, `controlReason: GRANTED`. A pointer move sent through the gateway to video point (700, 400) put the host cursor at exactly (700, 400) (read with `CGEventGetLocation`); one Shift press/release was accepted without error (its effect was not observed). Session end: close 1000, device back to `ONLINE`.
+- Revoke during a live view session (`DELETE /api/registry/devices/{id}` → 200): browser socket closed, 0 video frames after the revoke (84 before), device list empty, new intent → 404 `DEVICE_UNKNOWN`, second revoke → 404 `DEVICE_NOT_FOUND`. No error message preceded the close on the browser socket (close code 1000).
+- Recovery: the revoked identity file was set aside, a new pairing code issued, the agent re-paired and reached `ONLINE` under a new device id.
+- NOT VERIFIED: clipboard over dial-out, autostart in dial mode after reboot, long-session stability, Cloudflare Free-plan limits, the PWA UI path (M2), Windows/Linux agents.
+
+## Update 2026-12-02 (M2): device list, Add device and revoke in the PWA
+- Gateway: `/api/diagnostics` reports `deviceRegistryEnabled`; a revocation during a live session sends the browser `{"t":"error","code":"DEVICE_REVOKED"}` before the close (new `DeviceHub.Sink.revoked()`), an ordinary device loss does not.
+- PWA 1.5.0: `web/src/device-registry.mjs` (pure helpers, 7 tests) and launcher wiring in `app.mjs`: registered device cards with the reported state (Online/Offline/Unknown; a failed listing shows Unknown), selection, connect with `deviceId` + `backend: agent` only, a 10 s status poll while the launcher is visible and idle, Add device dialog (one-time code, countdown, command without the code, code removed on close/expiry/pairing), revoke behind a confirmation that names the device. With the flag off the launcher is unchanged.
+- Evidence: 276 unit tests, 181 gateway tests, browser suites 26 + 13 unchanged, new `npm run test:registry-browser` 8 checks (registry API is a labelled test double in that file; it proves page behaviour only).
+- NOT VERIFIED here: Safari/iOS rendering of the new dialogs, Windows/Linux agents (only macOS can be paired from the UI).
+- Deployed to the Mac mini the same day: image `sha256:1cabe0c5e52d…`, build `1.5.0 (bcf356a223ef8de5)`; rollback is `~/rdg-mac-mini/rdg.env.bak-m2-1796205623` (image `sha256:cd342f0d…`). A first image built from a stale `web/dist` and jar was replaced at once: run `node scripts/build-web.mjs` and `maven package` before `docker-buildx build`.
+- Live evidence in the built-in browser: the launcher lists "Mac mini (dial-out)" as Online beside the local device; choosing it and opening a view-only session reached CONNECTED with a 1920×1080 picture; End session returned to READY.
+- Open: right after that session ended the card showed Unknown once and returned to Online on the next poll, while the gateway reported ONLINE throughout a repeat of the same sequence through the API (not root-caused; the page-side poll is the suspect).
+
+## Update 2026-12-02: dial-out autostart; listener agent retired on the Mac mini
+- `agent/macos/autostart.sh` (install/remove/status) adds the LaunchAgent `com.rdg.agent.dial`. Evidence on the Mac mini: launchd started the agent (`runs = 1`), a killed agent was restarted within the throttle interval (`runs = 2`), and the device returned to `ONLINE`; a control session through the public hostname reported `control:true` / `GRANTED` with video, so the permissions hold for a launchd start.
+- Owner decision: one agent only. The listener agent process was stopped and `RDG_AGENT_ENABLED=false` set in the private env file (the overlay, token file and `.tools/agent` bundle are kept). Live evidence: diagnostics `backends: ["vnc"]`, nothing listens on 5960, a local-device `backend: agent` intent → 503 `AGENT_DISABLED`, the registered device still connects. Rollback: restore `~/rdg-mac-mini/rdg.env.bak-retire-1796206056`, recreate the gateway and start `.tools/agent/RDGAgent.app`.
+- The one-off "Unknown" card after a session end was not reproduced in an instrumented repeat (every poll returned `ONLINE`); a single failed poll shows Unknown by design. No code change.
+- NOT VERIFIED: an actual reboot (autostart after login, external volume mounted in time), behaviour at the login window before the user logs in.
+
+## Update 2026-12-02 — pre-merge code review of M0–M2
+
+Review of the whole branch before merging to `main`. Four findings were fixed; none changes the protocol or the stored data.
+
+- **Overlapping writes to a device.** The WebSocket container refuses a second asynchronous send while one is in flight. A burst (input, then the hub's `end`) could therefore fail and drop a healthy device until it redialled. `SerialSender` now writes one message at a time, in order, with a bounded wait list (32) that is discarded on close and never replayed; a device that cannot keep up is closed. This is the most likely cause of the brief `UNKNOWN` seen once after a session ended, but that link is NOT VERIFIED (the symptom was never reproduced).
+- **Pairing limit table.** Refused redeem calls left an entry per source that was only pruned behind the limit check, so the table could grow without bound while the global limit was refusing. It is now bounded before anything is added.
+- **Unverified device connections** are capped at 16; over the cap a new one is closed at once, so strangers on the identity-free `/agent/connect` route cannot hold every connection slot.
+- **Agent: a session that ends on the device** (capture stopped, a failure, a timeout) left the gateway holding the device as busy with a frozen picture. The dial-out agent now drops its link in that case, as the listening agent always did, and redials.
+
+Evidence: gateway tests 188 run / 0 failed / 1 skipped, web unit tests 276 passed, browser suites 26 + 13 + 8 passed, agent sources compile. NOT VERIFIED live: the running gateway image and the installed agent on the Mac mini are still the builds from before this review. Rebuilding the agent changes its signature and can make macOS ask for Screen Recording and Accessibility again.
+
+Noted, not changed: an attacker can use up the global pairing limit (30 attempts per 10 minutes) and block pairing for that window. The 10-character code already makes guessing impractical, so the global limit mostly trades availability for little; it stays as the owner approved it.

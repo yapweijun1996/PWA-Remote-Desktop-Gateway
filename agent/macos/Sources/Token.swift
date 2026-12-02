@@ -46,6 +46,7 @@ enum Token {
 
 enum AgentError: Error {
     case tokenUnavailable
+    case identityUnavailable
     case captureUnavailable(String)
     case encoderUnavailable(Int32)
 }

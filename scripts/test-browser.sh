@@ -9,6 +9,9 @@ case "$manual_mode" in true|false) ;; *) printf '%s\n' 'BROWSER_FIXTURE_MANUAL_F
 # The host agent check starts the same disposable gateway with a disposable agent peer and runs its own checks.
 agent_mode=${RDG_BROWSER_FIXTURE_AGENT:-false}
 case "$agent_mode" in true) fixture_agent=agent; checks=qa/agent-browser-checks.mjs ;; false) fixture_agent=; checks=qa/browser-checks.mjs ;; *) printf '%s\n' 'BROWSER_FIXTURE_AGENT_FLAG_REFUSED' >&2; exit 2 ;; esac
+# Registered-device launcher checks reuse the agent fixture; the registry API is a labelled test double inside the check file.
+registry_mode=${RDG_BROWSER_FIXTURE_REGISTRY:-false}
+case "$registry_mode" in true) fixture_agent=agent; checks=qa/registry-browser-checks.mjs ;; false) ;; *) printf '%s\n' 'BROWSER_FIXTURE_REGISTRY_FLAG_REFUSED' >&2; exit 2 ;; esac
 node scripts/build-web.mjs
 ./scripts/maven.sh -B -q -f gateway/pom.xml test-compile dependency:build-classpath -Dmdep.outputFile=target/test-classpath.txt -Dmdep.includeScope=test
 mkdir -p .tools

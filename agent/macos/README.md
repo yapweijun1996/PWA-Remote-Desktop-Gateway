@@ -41,3 +41,34 @@ browser; nothing was stored). `test/security-checks.mjs` therefore launches the 
 ## Build and checks
     ./agent/macos/build.sh                      # → .tools/agent/RDGAgent.app (ad-hoc signed, com.rdg.local.agent)
     node agent/macos/test/security-checks.mjs .tools/agent/RDGAgent.app
+
+## Dial-out mode (multi-device, docs/20) — PROTOTYPE
+Instead of listening on loopback, the agent can dial the gateway and serve sessions over that one socket. Never both at once.
+
+- Pair once (the code is typed on standard input, never passed as an argument):
+  `rdg-agent --pair --gateway https://<gateway host> [--device-file <path>]`
+  This generates an Ed25519 key on this Mac, sends only the public key with the one-time code, and stores
+  `device.json` (0600) with the Device ID, gateway URL and private key. An existing identity is never replaced.
+- Run: `rdg-agent --dial [--device-file <path>]`
+  Handshake `hello{deviceId}` → `challenge{nonce}` → `proof{signature}` → `ready`, then a heartbeat every 10 s.
+  A controller session starts with the gateway's `hello` (docs/19, no token) and ends with `end`; the agent releases all
+  keys, stops capture and answers `ended`. Reconnect uses exponential backoff with jitter; nothing is replayed.
+- Only `https` gateways are accepted, except `http://127.0.0.1` for local tests.
+- Verified so far: loopback only (`RealAgentDialTest` with `RDG_AGENT_BINARY`), without Screen Recording permission, so the
+  session answered `SCREEN_RECORDING_NOT_PERMITTED`. Real capture and input over dial-out: NOT VERIFIED.
+
+## Autostart for dial-out mode
+
+`autostart.sh` installs one per-user LaunchAgent (`com.rdg.agent.dial`) that starts the paired agent with `open … --args --dial`
+and restarts it if it exits. Nothing runs as root and no system setting is changed.
+
+```sh
+sh agent/macos/autostart.sh install /absolute/path/RDGAgentDial.app
+sh agent/macos/autostart.sh status
+sh agent/macos/autostart.sh remove
+```
+
+- Pair first; the script refuses to install without a device identity.
+- It needs a logged-in desktop session. After a reboot the agent starts when this user logs in, not at the login window.
+- The agent's stderr log is not kept in this mode (`open` with output redirection failed with LaunchServices error -10810).
+- Rebuilding the app changes its signature; macOS may ask for Screen Recording and Accessibility again.

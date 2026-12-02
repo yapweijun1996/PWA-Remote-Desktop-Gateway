@@ -10,7 +10,9 @@ public final class AgentEndpoint extends Endpoint {
     private AgentPolicy policy;
     private AgentRelay relay;
     private Session browser;
-    AgentEndpoint(Sessions sessions,Config config){this.sessions=sessions;this.config=config;}
+    private final DeviceHub hub;
+    AgentEndpoint(Sessions sessions,Config config){this(sessions,config,null);}
+    AgentEndpoint(Sessions sessions,Config config,DeviceHub hub){this.sessions=sessions;this.config=config;this.hub=hub;}
     @Override public void onOpen(Session ws,EndpointConfig endpoint) {
         browser=ws;
         try {
@@ -22,7 +24,9 @@ public final class AgentEndpoint extends Endpoint {
             // The session owns the browser and the relay even if the agent never answers, so the 10 s connecting deadline applies.
             desktop.attachBrowser(ws);desktop.checkActive();
             relay=new AgentRelay(config,desktop,ws,policy);desktop.pending(relay);
-            String ready=relay.connect();
+            String ready;
+            if(desktop.device==null)ready=relay.connect();
+            else {if(hub==null)throw new Failure(502,"AGENT_UNAVAILABLE");ready=relay.connectDevice(hub,desktop.device);}
             desktop.checkActive();
             desktop.attachUpstream(relay);
             ws.addMessageHandler(String.class,this::onMessage);   // before `ready`: the browser may answer immediately

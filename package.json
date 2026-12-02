@@ -10,6 +10,7 @@
   "scripts": {
     "test": "node --test reference/*.test.mjs web/src/*.test.mjs scripts/*.test.mjs",
     "test:reference": "node --test reference/*.test.mjs",
+    "test:spike": "node --test spike/v1-relay/*.test.mjs",
     "test:gateway": "./scripts/maven.sh -B -f gateway/pom.xml test",
     "build:web": "node scripts/build-web.mjs",
     "build": "npm run build:web && ./scripts/maven.sh -B -f gateway/pom.xml package dependency:list -DoutputAbsoluteArtifactFilename=true -DoutputFile=target/dependencies.txt -DincludeScope=runtime && node scripts/verify-dependencies.mjs",
@@ -18,6 +19,7 @@
     "verify:handoff": "node scripts/verify-pack.mjs --handoff",
     "test:browser": "./scripts/test-browser.sh",
     "test:agent-browser": "RDG_BROWSER_FIXTURE_AGENT=true ./scripts/test-browser.sh",
+    "test:registry-browser": "RDG_BROWSER_FIXTURE_REGISTRY=true ./scripts/test-browser.sh",
     "test:backup": "python3 qa/test-metadata-backup.py",
     "verify:dependencies": "node scripts/verify-dependencies.mjs",
     "test:container": "./qa/test-container.sh",

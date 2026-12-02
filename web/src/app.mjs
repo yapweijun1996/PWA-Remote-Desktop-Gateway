@@ -10,9 +10,12 @@ import {setupSoftKeyboard} from './soft-keyboard.mjs';
 import {setupMobileControls} from './mobile-controls.mjs';
 import {ClipboardMirror} from './clipboard-mirror.mjs';
 import {LocalClipboardSync} from './clipboard-sync.mjs';
+import {registeredDevices,connectable,statusTone,sameDevices,pairingOffer,secondsLeft,countdown,displayCode,pairingCommand,cleanLabel,PAIRABLE_TARGETS,POLL_MS,PAIRING_POLL_MS} from './device-registry.mjs';
 
 const $=id=>document.getElementById(id),api=new GatewayAPI();
 let adapter=null,desktopIntentId=null,recoveryIntentId=null,device=null,diag=null,nodeId='',epoch=0,busy=false,update=null,updateSetup=false;
+// Registered devices (docs/20): what the gateway listed last, the local cards they are drawn next to, and the open pairing offer.
+let registered=[],localDevices=[],pairing=null,pairingTimer=null,revokeTarget=null,registryPolling=false;
 let credentialSaving=false,trustedDevicesEnabled=false,trustedLoading=false,enrollmentRequired=false;
 const desktopBlockedMessage='notice.desktopBlocked';
 const platform=/Mac/.test(navigator.platform)?'mac':'windows';
@@ -41,7 +44,10 @@ function renderTouchMode(){
 }
 /** The host agent needs a server opt-in (diagnostics list it) and a browser that can decode H.264 with WebCodecs. */
 function agentAvailable(){return Array.isArray(diag?.backends)&&diag.backends.includes('agent')&&typeof VideoDecoder==='function'&&typeof EncodedVideoChunk==='function';}
-function selectedBackend(){return agentAvailable()&&$('backend').value==='agent'?'agent':'vnc';}
+/** A registered device is reached through its own agent only; the engine choice applies to the local device. */
+function registryEnabled(){return diag?.deviceRegistryEnabled===true;}
+function codecAvailable(){return typeof VideoDecoder==='function'&&typeof EncodedVideoChunk==='function';}
+function selectedBackend(){if(device?.kind==='registered')return 'agent';return agentAvailable()&&$('backend').value==='agent'?'agent':'vnc';}
 function loadBackend(){
   let value='agent';try{const stored=localStorage.getItem(`rdg:backend:${nodeId}`);if(backendNames.includes(stored))value=stored;}catch{}
   $('backend').value=value;
@@ -50,7 +56,7 @@ function rememberBackend(){try{localStorage.setItem(`rdg:backend:${nodeId}`,$('b
 /** Picture mode, help and key-trial texts describe the engine in use; the choice shown before connecting, the live one while connected. */
 function renderBackend(){
   const available=agentAvailable(),agent=(adapter?.backend??selectedBackend())==='agent';
-  $('backendField').hidden=!available;$('backendHelp').hidden=!available||selectedBackend()!=='agent';
+  $('backendField').hidden=!available||device?.kind==='registered';$('backendHelp').hidden=!available||selectedBackend()!=='agent';
   for(const id of ['displayQuality','liveDisplayQuality'])for(const option of $(id).options)option.setAttribute('data-i18n','network.'+option.value+(agent?'Agent':''));
   $('launchHelp').setAttribute('data-i18n',agent?'network.launchHelpAgent':'network.launchHelp');
   $('reconnectHelp').setAttribute('data-i18n',agent?'network.reconnectHelpAgent':'network.reconnectHelp');
@@ -101,7 +107,7 @@ function setMessage(id,key,params={}){const node=typeof id==='string'?$(id):id;i
 function state(value,message,params={}){const known=Object.hasOwn(TRANSLATIONS.en,'status.'+value)?value:'ERROR';$('status').dataset.state=known;setMessage('status','status.'+known);
   // The top bar already shows the state word; the notice explains what to do next instead of repeating it.
   setMessage('notice',message??(known==='READY'?(ownerSetup()?'notice.ownerReady':'notice.ready'):'status.'+known),params);}
-function syncConnectButton(){$('connect').disabled=busy||!device||!$('consent').checked||diag?.desktopEnabled===false;$('connectHint').hidden=$('consent').checked;}
+function syncConnectButton(){$('connect').disabled=busy||!device||!$('consent').checked||(device.kind==='registered'?!connectable(device)||!codecAvailable():diag?.desktopEnabled===false);$('connectHint').hidden=$('consent').checked;}
 
 let versionMetadata={current:release,target:null};
 function renderVersion(metadata){
@@ -168,7 +174,7 @@ function clearCredentialInput(){$('desktopPassword').value='';}
 function clearPrivate(){
   clearNetworkMeasurements();
   softKeyboard.close();
-  clearCredentialInput();desktopIntentId=null;recoveryIntentId=null;$('recoverConnection').hidden=true;diag=null;$('credentialSetup').hidden=true;CHANGE_CREDENTIAL_BTN.hidden=true;
+  clearCredentialInput();registered=[];localDevices=[];clearPairing();revokeTarget=null;$('addDevice').hidden=true;desktopIntentId=null;recoveryIntentId=null;$('recoverConnection').hidden=true;diag=null;$('credentialSetup').hidden=true;CHANGE_CREDENTIAL_BTN.hidden=true;
   messages.delete($('credentialStatus'));$('credentialStatus').textContent='';$('trustedDevicesBtn').hidden=true;$('workspaceTrustedDevices').hidden=true;$('trustedDevicesList').replaceChildren();messages.delete($('trustedDevicesStatus'));$('trustedDevicesStatus').textContent='';
   workspaceLayout(false);
   adapter?.disconnect();adapter=null;device=null;$('localText').value='';$('remoteText').value='';clearClipboardBridges();setMessage('clipboardStatus','app.clipboardStatus.clipboard_cleared');
@@ -199,8 +205,9 @@ function updateProfileHelp(){
   $('profileHelp').textContent=(ownerSetup()?t('profile.standard'):'')+semantics;
 }
 function prepareDevice(item){
-  device=item;$('prepare').hidden=false;$('consent').checked=false;$('connectDevice').textContent=item.label;syncConnectButton();
+  device=item;$('prepare').hidden=false;$('consent').checked=false;$('connectDevice').textContent=item.label;syncConnectButton();markSelected();renderBackend();
 }
+function markSelected(){for(const card of $('deviceList').querySelectorAll('.device'))card.classList.toggle('selected',Boolean(device)&&card.dataset.deviceId===device.id);}
 function renderCredentialSetup(){
   const allowed=credentialSetupAllowed(),configured=diag?.credentialConfigured===true;
   $('credentialSetup').hidden=!allowed||configured;CHANGE_CREDENTIAL_BTN.hidden=!allowed||!configured;
@@ -296,10 +303,13 @@ const DEVICE_ICON='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4"
 const GEAR_ICON='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3h4l.8 3 2.8 1 2.5-.9 2 3.5-2.1 2.2v2.4l2.1 2.2-2 3.5-2.5-.9-2.8 1-.8 3h-4l-.8-3-2.8-1-2.5.9-2-3.5L4 13.2v-2.4L1.9 8.6l2-3.5 2.5.9 2.8-1z"/><circle cx="12" cy="12" r="3"/></svg>';
 /** Device-first list: one card per configured device with its own icon, two separate status facts and a settings menu. */
 function renderDevices(devices){
+  localDevices=devices;
   $('deviceMenuHolder').append(CHANGE_CREDENTIAL_BTN);   // keep the shared button while cards are rebuilt
-  $('deviceList').replaceChildren();
+  $('deviceList').replaceChildren();$('addDevice').hidden=!registryEnabled();
+  // A chosen registered device follows the newest listing; one that is no longer listed is not kept as a target.
+  if(device?.kind==='registered'){device=registered.find(item=>item.id===device.id)??null;if(!device)$('prepare').hidden=true;}
   for(const item of devices){
-    const article=document.createElement('article');article.className='device';
+    const article=document.createElement('article');article.className='device';article.dataset.deviceId=item.id;
     const head=document.createElement('div');head.className='device-head';
     const icon=document.createElement('span');icon.className='device-icon';icon.innerHTML=DEVICE_ICON;   // constant SVG, no data
     const names=document.createElement('div');names.className='device-names';
@@ -317,19 +327,113 @@ function renderDevices(devices){
       const panel=document.createElement('div');panel.className='device-menu-panel';panel.append(CHANGE_CREDENTIAL_BTN);menu.append(summary,panel);head.append(menu);
       const button=document.createElement('button');setMessage(button,'actions.prepare');button.className='primary';button.disabled=blocked;
       if(blocked){button.dataset.i18nTitle=needsCredential?'device.blockedPasswordTitle':desktopBlockedMessage;button.title=t(button.dataset.i18nTitle);const reason=document.createElement('p');setMessage(reason,needsCredential?'device.blockedPassword':'device.blockedReason');article.append(reason);}
-      button.onclick=()=>{if(blocked)return;prepareDevice(item);};if(blocked)article.append(button);
+      // With more than one device the local card needs its own way back to being the chosen one.
+      button.onclick=()=>{if(blocked)return;prepareDevice(item);};if(blocked||registered.length)article.append(button);
       if(!blocked&&!device)prepareDevice(item);
       if(device&&device.id===item.id)article.classList.add('selected');
     }else{const link=document.createElement('a');link.href=item.launchUrl;setMessage(link,'actions.openNode');link.rel='noreferrer';article.append(link);}
     $('deviceList').append(article);
   }
+  for(const item of registered)$('deviceList').append(registeredCard(item));
+  markSelected();syncConnectButton();
+}
+const PLATFORM_KEYS=Object.freeze({macos:'device.platform.macos',windows:'device.platform.windows',linux:'device.platform.linux',unknown:'device.platform.unknown'});
+const STATUS_KEYS=Object.freeze({ONLINE:'device.state.online',OFFLINE:'device.state.offline',UNKNOWN:'device.state.unknown'});
+/** One card per registered device: the agent's reported state (never assumed), a revoke entry and a choose button. */
+function registeredCard(item){
+  const article=document.createElement('article');article.className='device registered';article.dataset.deviceId=item.id;
+  const head=document.createElement('div');head.className='device-head';
+  const icon=document.createElement('span');icon.className='device-icon';icon.innerHTML=DEVICE_ICON;   // constant SVG, no data
+  const names=document.createElement('div');names.className='device-names';
+  const title=document.createElement('h3');title.textContent=item.label;   // owner-typed text, never markup
+  const platform=document.createElement('span');platform.className='device-platform';setMessage(platform,PLATFORM_KEYS[item.targetOs]??PLATFORM_KEYS.unknown);names.append(title,platform);
+  const menu=document.createElement('details');menu.className='device-menu registry-menu';
+  const summary=document.createElement('summary');summary.innerHTML=GEAR_ICON;summary.setAttribute('aria-label',t('device.settings'));summary.title=t('device.settings');summary.dataset.i18nLabel='device.settings';
+  const panel=document.createElement('div');panel.className='device-menu-panel';
+  const revoke=document.createElement('button');revoke.type='button';revoke.className='subtle danger';setMessage(revoke,'registry.revoke');revoke.onclick=()=>{menu.open=false;askRevoke(item);};
+  panel.append(revoke);menu.append(summary,panel);head.append(icon,names,menu);article.append(head);
+  const tone=statusTone(item.status),list=document.createElement('ul');list.className='device-status';
+  const li=document.createElement('li');li.dataset.tone=tone;
+  const mark=document.createElement('span');mark.className='status-icon';mark.innerHTML=STATUS_ICONS[tone];   // constant SVG, no data
+  const label=document.createElement('span');label.className='status-label';setMessage(label,'device.agent');
+  const value=document.createElement('strong');setMessage(value,STATUS_KEYS[item.status]);li.append(mark,label,value);list.append(li);article.append(list);
+  const usable=connectable(item)&&codecAvailable();
+  if(!usable){const reason=document.createElement('p');setMessage(reason,!codecAvailable()?'registry.noCodec':item.status==='OFFLINE'?'registry.offlineReason':'registry.unknownReason');article.append(reason);}
+  const button=document.createElement('button');button.type='button';button.className='primary';setMessage(button,'actions.prepare');button.disabled=!usable;
+  button.onclick=()=>{if(usable)prepareDevice(item);};article.append(button);
+  return article;
+}
+async function fetchRegistered(){return registryEnabled()?registeredDevices(await api.request('/api/registry/devices')):[];}
+/** Status follows the gateway while the launcher is visible and idle. A failed check shows UNKNOWN, never a stale ONLINE. */
+async function pollRegistered(){
+  if(!registryEnabled()||busy||adapter||!api.csrf||document.hidden||registryPolling||$('revokeDeviceDialog').open)return;
+  const request=epoch;registryPolling=true;let next;
+  try{next=await fetchRegistered();}catch(error){if(request!==epoch||trustedLoginRequired(error))return;next=registered.map(item=>({...item,status:'UNKNOWN'}));}
+  finally{registryPolling=false;}
+  if(request!==epoch||busy||adapter||sameDevices(registered,next))return;
+  registered=next;renderDevices(localDevices);
+}
+function clearPairing(){
+  clearInterval(pairingTimer);pairingTimer=null;pairing=null;
+  $('pairingCode').textContent='';$('pairingCommand').textContent='';messages.delete($('pairingExpiry'));$('pairingExpiry').textContent='';
+  $('pairingPanel').hidden=true;$('addDeviceForm').hidden=false;$('createPairing').disabled=false;
+}
+function openAddDevice(){
+  if(!registryEnabled()||adapter||busy)return;
+  clearPairing();$('newDeviceLabel').value='';messages.delete($('addDeviceStatus'));$('addDeviceStatus').textContent='';dialog('addDeviceDialog');
+}
+async function createPairing(event){
+  event.preventDefault();if(pairing||!registryEnabled())return;
+  const label=cleanLabel($('newDeviceLabel').value),targetOs=$('newDeviceTarget').value;
+  if(!label||!PAIRABLE_TARGETS.includes(targetOs)){setMessage('addDeviceStatus','registry.labelInvalid');return;}
+  const request=epoch,known=new Set(registered.map(item=>item.id));$('createPairing').disabled=true;
+  try{
+    const offer=pairingOffer(await api.request('/api/registry/pairing-codes',{method:'POST',body:{label,targetOs}}));
+    if(request!==epoch||!$('addDeviceDialog').open)return;if(!offer)throw new Error('INVALID_PAIRING');
+    pairing={...offer,known,label,ticks:0};$('addDeviceForm').hidden=true;$('pairingPanel').hidden=false;
+    $('pairingCode').textContent=displayCode(offer.code);$('pairingCommand').textContent=pairingCommand(location.origin);
+    setMessage('addDeviceStatus','registry.waiting');tickPairing();pairingTimer=setInterval(tickPairing,1000);
+  }catch(error){
+    if(request!==epoch||trustedLoginRequired(error))return;$('createPairing').disabled=false;
+    setMessage('addDeviceStatus',{PAIRING_LIMIT:'registry.codeLimit',DEVICE_LIMIT:'registry.deviceLimit'}[error.message]??'registry.createFailed');
+  }
+}
+/** Once a second: the countdown, and every few seconds a look for the newly paired device. The code is dropped when it expires. */
+function tickPairing(){
+  const offer=pairing;if(!offer)return;
+  const seconds=secondsLeft(offer.expiresAt);
+  if(seconds===0){clearPairing();setMessage('addDeviceStatus','registry.expired');return;}
+  setMessage('pairingExpiry','registry.expiresIn',{time:countdown(seconds)});
+  if(++offer.ticks%Math.round(PAIRING_POLL_MS/1000)!==0)return;
+  const request=epoch;
+  fetchRegistered().then(next=>{
+    if(request!==epoch||pairing!==offer)return;
+    const added=next.find(item=>!offer.known.has(item.id));if(!added)return;
+    registered=next;renderDevices(localDevices);clearPairing();$('addDeviceForm').hidden=true;setMessage('addDeviceStatus','registry.paired',{label:added.label});
+  }).catch(()=>{});
+}
+function askRevoke(item){
+  if(adapter||busy)return;
+  revokeTarget=item;setMessage('revokeDeviceText','registry.revokeText',{label:item.label});messages.delete($('revokeDeviceStatus'));$('revokeDeviceStatus').textContent='';
+  $('confirmRevokeDevice').disabled=false;dialog('revokeDeviceDialog');
+}
+async function revokeDevice(){
+  const item=revokeTarget;if(!item||adapter||!$('revokeDeviceDialog').open)return;
+  const request=epoch;$('confirmRevokeDevice').disabled=true;
+  try{
+    await api.request('/api/registry/devices/'+item.id,{method:'DELETE'});if(request!==epoch)return;
+    registered=registered.filter(entry=>entry.id!==item.id);revokeTarget=null;renderDevices(localDevices);$('revokeDeviceDialog').close();setMessage('notice','registry.revoked',{label:item.label});
+  }catch(error){if(request!==epoch||trustedLoginRequired(error))return;$('confirmRevokeDevice').disabled=false;setMessage('revokeDeviceStatus','registry.revokeFailed');}
 }
 async function refreshStatus(){
   if(busy||adapter||!api.csrf)return;
   const request=epoch,button=$('refreshDevices');button.disabled=true;button.dataset.busy='true';
   try{
     const [devices,diagnostics]=await Promise.all([api.request('/api/devices'),api.request('/api/diagnostics')]);
-    if(request!==epoch)return;diag=diagnostics;renderDevices(devices);renderBackend();renderAdvancedSummary();
+    if(request!==epoch)return;diag=diagnostics;
+    // The registry is listed separately; when it cannot be read its devices show UNKNOWN instead of a stale state.
+    try{registered=await fetchRegistered();}catch{registered=registered.map(item=>({...item,status:'UNKNOWN'}));}
+    if(request!==epoch)return;renderDevices(devices);renderBackend();renderAdvancedSummary();
   }catch{if(request===epoch)setMessage('notice','notice.refreshFailed');}
   finally{button.disabled=false;delete button.dataset.busy;}
 }
@@ -339,6 +443,8 @@ async function initialize(){
     const session=await api.bootstrap();if(request!==epoch)return;nodeId=session.nodeId;
     const [devices,diagnostics]=await Promise.all([api.request('/api/devices'),api.request('/api/diagnostics')]);
     if(request!==epoch)return;diag=diagnostics;trustedDevicesEnabled=diag.trustedDevicesEnabled===true;loadProfile();loadBackend();renderBackend();renderCredentialSetup();$('trustedDevicesBtn').hidden=!trustedDevicesEnabled;$('workspaceTrustedDevices').hidden=!trustedDevicesEnabled;
+    try{registered=await fetchRegistered();}catch{registered=[];}
+    if(request!==epoch)return;
     renderDevices(devices);
     enrollmentRequired=false;$('logout').hidden=false;
     const needsCredential=credentialSetupAllowed()&&diag.credentialConfigured!==true;
@@ -386,7 +492,9 @@ async function recoverConnection(){
   finally{if(request===epoch)busy=false;$('recoverConnection').disabled=false;}
 }
 async function connect(){
-  if(busy||adapter||!device)return;if(diag?.desktopEnabled===false||device.desktopEnabled===false||device.status==='BLOCKED'){state('BLOCKED',desktopBlockedMessage);return;}if(!$('consent').checked){setMessage('notice','app.notice.confirm_shared_desktop_consent_before_connecting');return;}
+  if(busy||adapter||!device)return;
+  if(device.kind==='registered'){if(!connectable(device)||!codecAvailable()){setMessage('notice',codecAvailable()?'registry.notOnline':'registry.noCodec');return;}}
+  else if(diag?.desktopEnabled===false||device.desktopEnabled===false||device.status==='BLOCKED'){state('BLOCKED',desktopBlockedMessage);return;}if(!$('consent').checked){setMessage('notice','app.notice.confirm_shared_desktop_consent_before_connecting');return;}
   clearCredentialInput();recoveryIntentId=null;$('recoverConnection').hidden=true;const request=++epoch;busy=true;$('connect').disabled=true;state('CONNECTING');
   try{
     const clipboard=$('clipboardConsent').checked&&$('mode').value==='control';
@@ -480,6 +588,9 @@ $('backend').onchange=()=>{rememberBackend();renderBackend();};
 $('profile').onchange=()=>{rememberProfile();updateProfileHelp();updateCtrlPasteWarning();};
 $('clipboardConsent').addEventListener('change',updateCtrlPasteWarning);
 $('refreshDevices').onclick=refreshStatus;
+$('addDevice').onclick=openAddDevice;$('addDeviceForm').onsubmit=createPairing;$('addDeviceDialog').addEventListener('close',clearPairing);
+$('confirmRevokeDevice').onclick=revokeDevice;$('revokeDeviceDialog').addEventListener('close',()=>{revokeTarget=null;});
+$('copyPairingCode').onclick=async()=>{if(!pairing)return;try{await navigator.clipboard.writeText(pairing.code);setMessage('addDeviceStatus','registry.codeCopied');}catch{setMessage('addDeviceStatus','registry.copyFailed');}};
 document.addEventListener('click',event=>{const icon=event.target.closest?.('.help-icon');if(!icon)return;const text=$(icon.getAttribute('aria-controls'));if(!text)return;const open=text.classList.toggle('open');icon.setAttribute('aria-expanded',String(open));});$('mode').addEventListener('change',updateCtrlPasteWarning);
 $('useAltCommand').onclick=()=>{$('profile').value='windows-alt-command';$('profile').onchange();$('profile').focus();};
 $('liveProfile').onchange=()=>{softKeyboard.close();adapter?.input?.setProfile($('liveProfile').value);$('profile').value=$('liveProfile').value;rememberProfile();updateProfileHelp();updateWorkspaceIdentity();softKeyboard.refresh();};
@@ -534,6 +645,7 @@ function checkSession(){
 }
 document.addEventListener('visibilitychange',()=>{if(document.hidden){clearCredentialInput();cancelNetworkProbe();}if(!document.hidden&&api.csrf)checkSession();});
 setInterval(()=>{if(adapter&&api.csrf)checkSession();},10000);
+setInterval(()=>{void pollRegistered();},POLL_MS);
 onLocaleChange(()=>{
   applyTranslations();
   for(const [node,{key,params}] of messages){if(node.isConnected)node.textContent=t(key,typeof params==='function'?params():params);else messages.delete(node);}

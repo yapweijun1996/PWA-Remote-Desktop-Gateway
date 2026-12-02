@@ -1,0 +1,53 @@
+{
+  "status": "PASS",
+  "browser": "156.0.8078.4",
+  "build": "42b81df232d4e64b",
+  "fixture": true,
+  "registryTestDouble": true,
+  "realMac": false,
+  "realAgent": false,
+  "results": [
+    {
+      "test": "Registry off: the launcher is unchanged (no Add device, no registered cards)",
+      "status": "PASS",
+      "level": "LOCAL_FIXTURE_WITH_REGISTRY_TEST_DOUBLE"
+    },
+    {
+      "test": "Listing: Online/Offline/Unknown as reported, malformed entries dropped, labels as text, no target fields",
+      "status": "PASS",
+      "level": "LOCAL_FIXTURE_WITH_REGISTRY_TEST_DOUBLE"
+    },
+    {
+      "test": "Connect: intent carries only the device id and backend; a revocation during the session is named as such",
+      "status": "PASS",
+      "level": "LOCAL_FIXTURE_WITH_REGISTRY_TEST_DOUBLE"
+    },
+    {
+      "test": "Polling: status follows the gateway within the poll interval; a failed listing shows Unknown",
+      "status": "PASS",
+      "level": "LOCAL_FIXTURE_WITH_REGISTRY_TEST_DOUBLE"
+    },
+    {
+      "test": "Add device: validation, limits, code shown once with countdown, removed on close, expiry and pairing",
+      "status": "PASS",
+      "level": "LOCAL_FIXTURE_WITH_REGISTRY_TEST_DOUBLE"
+    },
+    {
+      "test": "Revoke: confirmation names the device, cancel does nothing, confirm removes it and clears the choice",
+      "status": "PASS",
+      "level": "LOCAL_FIXTURE_WITH_REGISTRY_TEST_DOUBLE"
+    },
+    {
+      "test": "Local device: selectable again and connects as before",
+      "status": "PASS",
+      "level": "LOCAL_FIXTURE_WITH_REGISTRY_TEST_DOUBLE"
+    },
+    {
+      "test": "Phone width: no horizontal overflow, 44px tap target",
+      "status": "PASS",
+      "level": "LOCAL_FIXTURE_WITH_REGISTRY_TEST_DOUBLE"
+    }
+  ],
+  "errors": [],
+  "consoleErrors": 0
+}

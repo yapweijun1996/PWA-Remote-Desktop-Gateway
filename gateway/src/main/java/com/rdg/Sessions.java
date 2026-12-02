@@ -26,6 +26,8 @@ final class Sessions implements AutoCloseable {
     }
     static final class Intent {
         final String id, appIndex, mode, profile, backend;
+        /** Registered (dial-in) device this intent targets, or null for the node's own configured desktop. */
+        String device;
         final DisplayQuality displayQuality;
         final long expires;
         final Instant publicExpiry;
@@ -41,6 +43,7 @@ final class Sessions implements AutoCloseable {
         final App app;
         final String mode;
         final String backend;
+        final String device;
         private AutoCloseable upstream;
         private boolean upstreamReady;
         final DisplayQuality displayQuality;
@@ -51,7 +54,7 @@ final class Sessions implements AutoCloseable {
         private GuacamoleTunnel tunnel;
         private Session socket;
         private AutoCloseable pending;
-        Desktop(Intent i,App app) { intentId=i.id;this.app=app;mode=i.mode;backend=i.backend;displayQuality=i.displayQuality;clipboard=i.clipboard;lastInput=ticker.getAsLong();connectingDeadline=lastInput+Duration.ofSeconds(10).toNanos(); }
+        Desktop(Intent i,App app) { intentId=i.id;this.app=app;mode=i.mode;backend=i.backend;device=i.device;displayQuality=i.displayQuality;clipboard=i.clipboard;lastInput=ticker.getAsLong();connectingDeadline=lastInput+Duration.ofSeconds(10).toNanos(); }
         synchronized void pending(AutoCloseable resource) throws Exception {
             if(ended.get()) {resource.close();throw new Failure(401,"SESSION_EXPIRED");}pending=resource;
         }
@@ -102,6 +105,11 @@ final class Sessions implements AutoCloseable {
     private final Map<String,ArrayDeque<Long>> limits=new HashMap<>();
     Sessions(Config c,Clock clock,LongSupplier ticker,Audit audit) {config=c;this.clock=clock;this.ticker=ticker;this.audit=audit;}
     void useTrustedStore(TrustedDeviceStore trusted){trustedStore=trusted;}
+    private DeviceRegistry registry;
+    static final int MAX_DEVICE_DESKTOPS=8;
+    /** Enables multi-device mode: intents may target a registered device the signed-in subject owns. */
+    void useRegistry(DeviceRegistry registry){this.registry=registry;}
+    boolean registryEnabled(){return registry!=null;}
     synchronized void bindTrusted(App app,String deviceId) {
         if(trustedStore==null)return;
         var current=trustedStore.verifyDevice(deviceId);
@@ -160,20 +168,26 @@ final class Sessions implements AutoCloseable {
     synchronized Intent intent(App app,String device,String mode,String profile,String qualityId,String backend) {
         requireApp(app);limit(app.subject+":intent",20);
         if(!Set.of("vnc","agent").contains(backend))throw new Failure(400,"INVALID_REQUEST");
-        if(backend.equals("agent")) {
-            // The agent backend is opt-in server-side and serves exactly one client, so no other desktop may exist.
+        // A registered device is addressed by its server-issued ID only; ownership is re-checked here and again at upgrade time.
+        boolean registered=registry!=null&&device!=null&&device.startsWith("dev_");
+        if(registered) {
+            if(!backend.equals("agent"))throw new Failure(400,"INVALID_REQUEST");
+            if(!device.matches("dev_[0-9a-f]{24}")||!registry.mayUse(app.subject,device))throw new Failure(404,"DEVICE_UNKNOWN");
+            if(desktops.values().stream().anyMatch(d->device.equals(d.device))||intents.values().stream().anyMatch(i->device.equals(i.device)&&!i.consumed&&ticker.getAsLong()<i.expires))throw new Failure(409,"CONTROL_BUSY");
+        } else if(backend.equals("agent")) {
+            // The agent backend is opt-in server-side and serves exactly one client, so no other local desktop may exist.
             config.requireAgent();
-            if(!desktops.isEmpty())throw new Failure(409,"CONTROL_BUSY");
+            if(desktops.values().stream().anyMatch(d->d.device==null))throw new Failure(409,"CONTROL_BUSY");
         } else config.requireDesktop();
         DisplayQuality quality=DisplayQuality.parse(qualityId);
         if(cleanupUncertain)throw new Failure(503,"CLEANUP_UNCERTAIN");
         if(ticker.getAsLong()<maintenanceUntil)throw new Failure(409,"UPDATE_IN_PROGRESS");
-        if(!config.deviceId().equals(device))throw new Failure(404,"DEVICE_UNKNOWN");
+        if(!registered&&!config.deviceId().equals(device))throw new Failure(404,"DEVICE_UNKNOWN");
         if(!Set.of("control","view").contains(mode)||!PROFILES.contains(profile))throw new Failure(400,"INVALID_REQUEST");
         if(intents.size()>=64)throw new Failure(429,"RATE_LIMITED");
         if(desktops.values().stream().anyMatch(d->d.app==app))throw new Failure(409,"CONTROL_BUSY");
-        if(mode.equals("control") && desktops.values().stream().anyMatch(d->d.mode.equals("control")))throw new Failure(409,"CONTROL_BUSY");
-        Intent i=new Intent(random(),app,mode,profile,backend,quality,ticker.getAsLong(),clock.instant());intents.put(i.id,i);return i;
+        if(!registered && mode.equals("control") && desktops.values().stream().anyMatch(d->d.device==null&&d.mode.equals("control")))throw new Failure(409,"CONTROL_BUSY");
+        Intent i=new Intent(random(),app,mode,profile,backend,quality,ticker.getAsLong(),clock.instant());if(registered)i.device=device;intents.put(i.id,i);return i;
     }
     synchronized Desktop begin(App app,String id) {
         return begin(app,id,"vnc");
@@ -181,18 +195,27 @@ final class Sessions implements AutoCloseable {
     /** `expected` is the backend of the WebSocket route; an intent for the other backend is refused without being consumed. */
     synchronized Desktop begin(App app,String id,String expected) {
         requireApp(app);
+        Intent i=intents.get(id);
+        boolean registered=i!=null&&i.device!=null;
         if(expected.equals("vnc"))config.requireDesktop();
-        else config.requireAgent();
+        else if(!registered)config.requireAgent();
         if(cleanupUncertain)throw new Failure(503,"CLEANUP_UNCERTAIN");
         if(ticker.getAsLong()<maintenanceUntil)throw new Failure(409,"UPDATE_IN_PROGRESS");
-        Intent i=intents.get(id);
         if(i==null)throw new Failure(410,"INTENT_EXPIRED");
         if(!i.appIndex.equals(app.index))throw new Failure(403,"ACCESS_DENIED");
         if(!i.backend.equals(expected))throw new Failure(400,"INVALID_REQUEST");
         if(i.consumed)throw new Failure(409,"INTENT_USED");
         if(ticker.getAsLong()>=i.expires)throw new Failure(410,"INTENT_EXPIRED");
-        if(desktops.size()>=2 || desktops.values().stream().anyMatch(d->d.app==app || (i.mode.equals("control")&&d.mode.equals("control"))))throw new Failure(409,"CONTROL_BUSY");
-        if(i.backend.equals("agent")&&!desktops.isEmpty())throw new Failure(409,"CONTROL_BUSY");
+        if(desktops.values().stream().anyMatch(d->d.app==app))throw new Failure(409,"CONTROL_BUSY");
+        if(registered) {
+            // Ownership may have changed since the intent (revocation); one controller per device (D4).
+            if(registry==null||!registry.mayUse(app.subject,i.device))throw new Failure(404,"DEVICE_UNKNOWN");
+            if(desktops.values().stream().anyMatch(d->i.device.equals(d.device))||desktops.values().stream().filter(d->d.device!=null).count()>=MAX_DEVICE_DESKTOPS)throw new Failure(409,"CONTROL_BUSY");
+        } else {
+            long local=desktops.values().stream().filter(d->d.device==null).count();
+            if(local>=2 || desktops.values().stream().anyMatch(d->d.device==null&&i.mode.equals("control")&&d.mode.equals("control")))throw new Failure(409,"CONTROL_BUSY");
+            if(i.backend.equals("agent")&&local>0)throw new Failure(409,"CONTROL_BUSY");
+        }
         i.consumed=true;Desktop desktop=new Desktop(i,app);desktops.put(id,desktop);return desktop;
     }
     /** The caller must be the subject GatewayFilter authenticated for this very upgrade; the intent ID alone is not enough. */
