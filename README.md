@@ -2,7 +2,7 @@
 
 An implemented local pilot: vanilla JavaScript PWA, authenticated Java gateway and the official Apache Guacamole transport. Each approved personal Mac gets its own independent node and hostname. Cloudflare Access supplies email OTP; the gateway verifies the signed assertion, exact owner, app session and one-use WebSocket intent.
 
-The implementation is restored on `codex/real-local-gateway` from the existing `codex/production-gateway` branch. `main` remains the original handoff/prototype. This checkout uses the refreshed handoff reference code and keeps existing host services untouched. See [the current revalidation report](qa/implementation/RESTORED_IMPLEMENTATION.md) before relying on historical deployment receipts.
+`main` contains the implementation: the Java gateway, the PWA, the macOS host agent and the optional multi-device registry. The original handoff/prototype is preserved at `96bc133`. This checkout keeps existing host services untouched. See [the current revalidation report](qa/implementation/RESTORED_IMPLEMENTATION.md) before relying on historical deployment receipts.
 
 **Public/real-device readiness is BLOCKED.** No actual Mac Screen Sharing, modifier calibration, Windows/Safari/iOS controller, external-network route or sleep/reboot acceptance has passed. The test protocol peer and HTTPS test edge are explicitly disposable fixtures. They are excluded from the production JAR/image and cannot prove Mac compatibility.
 
@@ -56,3 +56,7 @@ The original `.md` specification, prototype and reference modules remain design 
 ## Owner-approved desktop setup and remembered browsers
 
 The optional OWNER_SETUP mode adds authenticated web provisioning of an AES-GCM encrypted VNC credential and revocable 365-day trusted browsers. See [the setup contract](docs/18_OWNER_SETUP_AND_TRUSTED_DEVICES.md) and [current deployment receipt](qa/implementation/owner-setup-deployment.json). Trust is disabled by default; its Access/Tunnel migration is a separate explicit deployment boundary. Successful setup does not establish real Mac keyboard/browser acceptance.
+
+## Multi-device mode (optional)
+
+With `RDG_DEVICE_REGISTRY_ENABLED=true` the PWA lists devices the owner paired, shows ONLINE/OFFLINE/UNKNOWN, adds a device with a one-time pairing code and revokes one. A macOS agent started with `--dial` connects out to the gateway, so no inbound port or per-device tunnel is needed; one hostname and one Tunnel serve every device. Status: M0–M2 are implemented for macOS and live on one Mac; Linux and Windows agents are not started. See [docs/20](docs/20_MULTI_DEVICE_ROADMAP.md) for the design, decisions and dated evidence, [agent/macos/README.md](agent/macos/README.md) to build, pair and autostart the agent, and [docs/12](docs/12_OPERATIONS_AND_RECOVERY.md) for deployment, rollback and revoke. Keyboard input, clipboard, a real reboot, Safari/iOS and a second network are NOT VERIFIED.

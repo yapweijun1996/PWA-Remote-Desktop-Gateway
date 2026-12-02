@@ -1,6 +1,6 @@
 # 20 · Single-domain, multi-device roadmap (proposal)
 
-Status: **PROPOSAL, not implemented, not approved for deployment.** Nothing here changes a live host, the existing Tunnel or an Access policy. Each stage that touches a real host needs explicit owner approval (see AGENTS.md "Authority").
+Status (2026-12-02): **M0–M2 are implemented for macOS and live on one device (the Mac mini); M3–M5 are not started.** The document began as a proposal, so its early sections still read as a plan; the dated update sections at the end are the record of what was built and verified. The feature is off unless `RDG_DEVICE_REGISTRY_ENABLED=true`, and the single-device modes are unchanged. Nothing here authorizes more than the owner approved in each update section: the Access bypass for `/agent/*` and the Screen Recording and Accessibility grants were approved explicitly, and any further host, Tunnel or Access change needs fresh approval (see AGENTS.md "Authority").
 
 ## Product goal
 A browser-based remote desktop alternative:
@@ -161,12 +161,17 @@ Any gate that needs hardware or accounts we do not have is reported as BLOCKED, 
 | Central gateway host | The existing Mac mini | M1 real-device test runs there; the gateway and one controlled Mac share a host, so a second device on another network is still needed for RDG-MD-007 |
 | V1 spike environment | Node protocol prototype first (routing, device signature, revoke, concurrency) | It cannot prove the Java relay works; a Java change is a later step |
 
-## Status at end of 2026-12-02
-- Documentation only. No code, tests, host, Tunnel or Access policy changed.
-- V1 spike: **NOT RUN** (planned as a Node prototype; the Java relay source was read: `AgentRelay` is currently a WebSocket *client* that dials one fixed agent with a static token, so reverse connection means replacing that upstream with an Agent-initiated session keyed by Device ID).
-- Cloudflare Free plan limits and terms: **NOT RUN** (unverified).
-- Still open: D3 (`/agent/*` authentication), D4 (concurrent controllers), D5 (installer signing), D6 (company devices), D7 (recommended: outbound `wss`, no per-device `cloudflared`).
-- Next step: M0 (registry schema, pairing API, device authentication, negative security tests), starting with the V1 Node prototype.
+## Current status (end of 2026-12-02)
+| Stage | State | Evidence |
+| --- | --- | --- |
+| M0 registry, pairing, device authentication | Done, merged (PR #1) | Gateway tests 188 run / 0 failed, negative security tests included |
+| M1 one macOS device through a dial-out connection | Done, live | View, pointer input, busy lock (`CONTROL_BUSY`) and revoke verified through the public origin |
+| M2 device list, Add device, revoke in the PWA | Done, live | Browser suites 26 + 13 + 8; live click-through of the Add device and Revoke buttons NOT VERIFIED |
+| M3 Linux agent, M4 Windows agent, M5 hardening and distribution | Not started | none |
+
+Decisions D2 (SQLite), D3 (path bypass plus pairing code and device key), D4 (one controller per device) and D7 (outbound `wss`, no per-device `cloudflared`) are decided and implemented. D5 (installer signing) and D6 (company devices) stay open. Cloudflare Free plan limits and terms: NOT RUN.
+
+Not verified: keyboard input effect and clipboard over the dial-out link, a real reboot with the autostart agent, Safari and iOS rendering, a second device on another network (RDG-MD-007), Windows and Linux.
 
 ## Open decisions for the owner
 - **D1** Agent shape: thin (reverse an existing VNC/RDP service into Guacamole) or native capture agent (extends `agent/macos`). Recommendation: native for macOS (exists), decide per OS afterwards.

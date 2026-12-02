@@ -23,6 +23,19 @@ Every subsequent API and WebSocket operation revalidates the trusted edge identi
 5. On `/ws/sessions/{intentId}` return the official Guacamole protocol over WebSocket. Do not invent JSON key events or prepend control messages to that protocol. (`/ws/agent/{intentId}` carries the separate `rdg-agent.v1` protocol of [docs/19](19_HOST_AGENT_PROTOCOL.md) and never mixes with it.) Keep application heartbeat/status on a distinct authenticated `/api` channel as necessary.
 6. Server releases lease and resources on termination, even if the browser vanishes. A failed upstream connection consumes the intent; reconnect requires a new one.
 
+## Multi-device registry (optional, `RDG_DEVICE_REGISTRY_ENABLED=true`)
+Details and evidence: [docs/20](20_MULTI_DEVICE_ROADMAP.md). The browser never supplies a host, port, protocol or password; a registered device is addressed only by its server-issued ID (`dev_` plus 24 hex characters).
+
+Browser side (behind the normal filter: verified Access identity, app session, CSRF, Origin):
+- `GET /api/registry/devices` lists the signed-in owner's non-revoked devices: `id`, `label`, `targetOs`, `status`, `createdAt`. `status` is `ONLINE` only with a live verified connection and a heartbeat newer than 30 s, `OFFLINE` when the heartbeat is stale, otherwise `UNKNOWN`.
+- `POST /api/registry/pairing-codes` with `{label, targetOs}` returns `{code, expiresAt}`: 10 characters from `[A-Z2-9]`, single use, valid 10 minutes, at most 5 active per owner. Only a digest is stored.
+- `DELETE /api/registry/devices/{id}` revokes (`{"revoked":true}`). A foreign or missing ID returns the same `DEVICE_NOT_FOUND`. A live session ends with the fixed code `DEVICE_REVOKED`.
+- `POST /api/connect-intents` with a `dev_` ID requires `backend: "agent"`; ownership is checked again at the WebSocket upgrade. One controller per device (`CONTROL_BUSY`), at most 8 concurrent device sessions.
+
+Agent side (no Access identity; the filter allows exactly two routes, both without Origin, cookie or query):
+- `POST /agent/pair` with `{code, publicKey}` (Ed25519, Base64 X.509) returns `{deviceId}`. Every refusal is one fixed `PAIRING_INVALID`; attempts are limited to 5 per source and 30 globally per 10 minutes (`PAIRING_RATE_LIMITED`).
+- `GET /agent/connect`, WebSocket subprotocol `rdg-device.v1`: `hello` → `challenge` (nonce) → `proof` (signature) → `ready`, then a heartbeat every 10 s. An unfinished handshake is closed after 5 s; at most 16 unverified connections exist at once. The same docs/19 messages then flow for one session at a time.
+
 ## State transitions
 `IDLE → AUTH_CHECK → INTENT_READY → CONNECTING → ACTIVE_CONTROL | ACTIVE_VIEW → CLOSING → ENDED`.
 Failure transitions go to `ENDED` with a reason. A reconnect never reuses a transport handle. Input is enabled only in ACTIVE_CONTROL with a live capture grant. `ACTIVE_VIEW` uses the upstream read-only configuration, not a UI promise.
