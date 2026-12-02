@@ -60,6 +60,17 @@ class DeviceRegistryTest {
         assertEquals("PAIRING_INVALID",code(()->registry.redeem("AAAAAAAAAA",key,"attacker")),"window expires");
     }
 
+    @Test void aGlobalCapStopsAttemptsSpreadOverManySources() throws Exception {
+        String key=pub(keys());
+        for(int i=0;i<DeviceRegistry.MAX_GLOBAL_ATTEMPTS;i++)assertEquals("PAIRING_INVALID",code(()->registry.redeem("AAAAAAAAAA",key,"spoofed-"+java.util.UUID.randomUUID())));
+        assertEquals("PAIRING_RATE_LIMITED",code(()->registry.redeem("AAAAAAAAAA",key,"fresh-source")));
+        var pairing=registry.issue("o","Mac","macos");
+        assertEquals("PAIRING_RATE_LIMITED",code(()->registry.redeem(pairing.code(),key,"owner-agent")),"even a valid code waits while the cap is hit");
+        clock.advance(DeviceRegistry.ATTEMPT_WINDOW.toSeconds()+1);
+        var later=registry.issue("o","Mac","macos");
+        assertEquals("OK",code(()->registry.redeem(later.code(),key,"owner-agent")),"the cap clears after the window");
+    }
+
     @Test void issueValidatesInputAndLimits() {
         assertEquals(401,status(()->registry.issue("","Mac","macos")));
         assertEquals(401,status(()->registry.issue(null,"Mac","macos")));

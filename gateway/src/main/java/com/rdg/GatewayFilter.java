@@ -10,7 +10,10 @@ final class GatewayFilter implements Filter {
     final Config config;final AccessVerifier verifier;final Sessions sessions;
     final TrustedDeviceStore trusted;
     GatewayFilter(Config c,AccessVerifier v,Sessions s){this(c,v,s,null);}
-    GatewayFilter(Config c,AccessVerifier v,Sessions s,TrustedDeviceStore t){config=c;verifier=v;sessions=s;trusted=t;}
+    GatewayFilter(Config c,AccessVerifier v,Sessions s,TrustedDeviceStore t){this(c,v,s,t,false);}
+    /** `devicePaths` opens exactly two identity-free routes for dial-in agents; they authenticate by pairing code or device key instead. */
+    GatewayFilter(Config c,AccessVerifier v,Sessions s,TrustedDeviceStore t,boolean devicePaths){config=c;verifier=v;sessions=s;trusted=t;this.devicePaths=devicePaths;}
+    final boolean devicePaths;
     public void doFilter(ServletRequest req,ServletResponse res,FilterChain chain) throws IOException,ServletException {
         var request=(HttpServletRequest)req;var response=(HttpServletResponse)res;
         securityHeaders(response);
@@ -18,6 +21,22 @@ final class GatewayFilter implements Filter {
         // Servlets and the WebSocket container route on the decoded, normalized path. Classifying the raw string
         // would let /%77s/... or /ws/./... reach an endpoint without these guards, so non-canonical URIs are refused.
         if(!path.equals(routedPath(request))){error(response,new Failure(400,"INVALID_REQUEST"));return;}
+        if(path.equals("/agent")||path.startsWith("/agent/")) {
+            // Agents are not browsers: no Access identity exists here. Anything browser-like (Origin, cookies, a query) is refused,
+            // and only the two fixed routes exist. The servlet and the hub do the real authentication.
+            response.setHeader("Cache-Control","no-store");
+            try {
+                if(!devicePaths)throw new Failure(404,"NOT_FOUND");
+                if(request.getQueryString()!=null || !URI.create(config.origin()).getAuthority().equals(single(request,"Host")))throw new Failure(403,"ORIGIN_DENIED");
+                if(single(request,"Origin")!=null || request.getHeader("Cookie")!=null)throw new Failure(403,"ORIGIN_DENIED");
+                boolean pair=path.equals("/agent/pair")&&request.getMethod().equals("POST");
+                boolean connect=path.equals("/agent/connect")&&request.getMethod().equals("GET")&&"websocket".equalsIgnoreCase(single(request,"Upgrade"))
+                    &&DeviceHub.PROTOCOL.equals(single(request,"Sec-WebSocket-Protocol"));
+                if(!pair&&!connect)throw new Failure(404,"NOT_FOUND");
+                chain.doFilter(req,res);
+            }catch(Failure f){error(response,f);}catch(Exception e){error(response,new Failure(500,"INTERNAL_ERROR"));}
+            return;
+        }
         boolean protectedPath=path.startsWith("/api/")||path.startsWith("/ws/");
         if(!protectedPath){
             if(trusted!=null&&(path.equals("/")||path.equals("/index.html"))) {

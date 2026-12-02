@@ -20,7 +20,7 @@ public final class Main {
         Runtime(Config c,AccessVerifier verifier,GuacdConnector connector,Clock clock,java.util.function.LongSupplier ticker,TrustedDeviceStore trusted) throws Exception {this(c,verifier,connector,clock,ticker,trusted,null);}
         Runtime(Config c,AccessVerifier verifier,GuacdConnector connector,Clock clock,java.util.function.LongSupplier ticker,TrustedDeviceStore trusted,DeviceRegistry registry) throws Exception {
             this.trusted=trusted;this.registry=registry;this.hub=registry==null?null:new DeviceHub(registry,clock);
-            audit=new Audit(c.stateDir(),clock,c.nodeId());sessions=new Sessions(c,clock,ticker,audit);sessions.useTrustedStore(trusted);
+            audit=new Audit(c.stateDir(),clock,c.nodeId());sessions=new Sessions(c,clock,ticker,audit);sessions.useTrustedStore(trusted);sessions.useRegistry(registry);
             tomcat=new Tomcat();tomcat.setBaseDir(c.stateDir().resolve("runtime").toString());tomcat.setPort(c.listenPort());
             tomcat.getConnector().setProperty("address",c.listenAddress());tomcat.getConnector().setProperty("maxThreads","24");
             tomcat.getConnector().setProperty("maxConnections","64");tomcat.getConnector().setProperty("acceptCount","16");
@@ -28,7 +28,7 @@ public final class Main {
             tomcat.getConnector().setProperty("maxPostSize","4096");tomcat.getConnector().setProperty("server","RDG");
             Context context=tomcat.addContext("",c.webDir().toAbsolutePath().toString());
             context.setSessionTimeout(0);context.setUseHttpOnly(true);
-            FilterDef f=new FilterDef();f.setFilterName("security");f.setFilter(new GatewayFilter(c,verifier,sessions,trusted));context.addFilterDef(f);
+            FilterDef f=new FilterDef();f.setFilterName("security");f.setFilter(new GatewayFilter(c,verifier,sessions,trusted,registry!=null));context.addFilterDef(f);
             FilterMap fm=new FilterMap();fm.setFilterName("security");fm.addURLPattern("/*");context.addFilterMapBefore(fm);
             Tomcat.addServlet(context,"api",new ApiServlet(c,sessions,trusted));context.addServletMappingDecoded("/api/*","api");
             if(trusted!=null) {
@@ -40,6 +40,8 @@ public final class Main {
             if(registry!=null) {
                 Tomcat.addServlet(context,"device-registry",new DeviceRegistryServlet(registry,hub));
                 context.addServletMappingDecoded("/api/registry/*","device-registry");
+                Tomcat.addServlet(context,"device-pair",new DevicePairServlet(registry));
+                context.addServletMappingDecoded("/agent/pair","device-pair");
             }
             Tomcat.addServlet(context,"static",new StaticServlet(c.webDir()));context.addServletMappingDecoded("/","static");
             context.addServletContainerInitializer(new WsSci(),null);
@@ -54,11 +56,18 @@ public final class Main {
                             @Override public boolean checkOrigin(String origin){return c.origin().equals(origin);}
                             @Override public <T> T getEndpointInstance(Class<T> clazz){return clazz.cast(new DesktopEndpoint(sessions,connector));}
                         }).build());
-                    if(c.agentEnabled()) {
+                    if(hub!=null) {
+                        container.addEndpoint(ServerEndpointConfig.Builder.create(DeviceEndpoint.class,"/agent/connect")
+                            .subprotocols(List.of(DeviceHub.PROTOCOL)).configurator(new ServerEndpointConfig.Configurator() {
+                                @Override public boolean checkOrigin(String origin){return origin==null;}   // agents only; browsers always send Origin
+                                @Override public <T> T getEndpointInstance(Class<T> clazz){return clazz.cast(new DeviceEndpoint(hub));}
+                            }).build());
+                    }
+                    if(c.agentEnabled()||hub!=null) {
                         container.addEndpoint(ServerEndpointConfig.Builder.create(AgentEndpoint.class,"/ws/agent/{intentId}")
                             .subprotocols(List.of(AgentPolicy.PROTOCOL)).configurator(new ServerEndpointConfig.Configurator() {
                                 @Override public boolean checkOrigin(String origin){return c.origin().equals(origin);}
-                                @Override public <T> T getEndpointInstance(Class<T> clazz){return clazz.cast(new AgentEndpoint(sessions,c));}
+                                @Override public <T> T getEndpointInstance(Class<T> clazz){return clazz.cast(new AgentEndpoint(sessions,c,hub));}
                             }).build());
                     }
                 }catch(DeploymentException e){throw new ServletException("WebSocket initialization failed");}

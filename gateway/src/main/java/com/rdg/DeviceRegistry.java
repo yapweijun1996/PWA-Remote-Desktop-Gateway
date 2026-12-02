@@ -21,7 +21,8 @@ final class DeviceRegistry implements AutoCloseable {
     record DeviceInfo(String id, String label, String targetOs, Instant createdAt) {}
 
     static final Duration PAIRING_TTL=Duration.ofMinutes(10);
-    static final int MAX_ACTIVE_CODES=5, MAX_DEVICES=32, MAX_ATTEMPTS=5;
+    static final int MAX_ACTIVE_CODES=5, MAX_DEVICES=32, MAX_ATTEMPTS=5, MAX_GLOBAL_ATTEMPTS=30;
+    private static final String GLOBAL="\u0000global";
     static final Duration ATTEMPT_WINDOW=Duration.ofMinutes(10);
     private static final String ALPHABET="ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     private static final Set<String> TARGETS=Set.of("macos","windows","linux");
@@ -79,11 +80,11 @@ final class DeviceRegistry implements AutoCloseable {
      */
     synchronized String redeem(String code,String publicKeyB64,String source) {
         Instant now=clock.instant();
-        var window=attempts.computeIfAbsent(source==null?"unknown":source,k->new ArrayDeque<>());
-        while(!window.isEmpty()&&window.peekFirst().isBefore(now.minus(ATTEMPT_WINDOW)))window.pollFirst();
-        if(window.size()>=MAX_ATTEMPTS)throw new Failure(429,"PAIRING_RATE_LIMITED");
-        window.addLast(now);
-        if(attempts.size()>1024)attempts.keySet().removeIf(k->attempts.get(k).isEmpty());
+        // Per-source limit plus a global cap: the source may come from a forwarded header, so it must not be the only defence.
+        var global=window(GLOBAL,now);var window=window(source==null||source.isBlank()?"unknown":source,now);
+        if(window.size()>=MAX_ATTEMPTS||global.size()>=MAX_GLOBAL_ATTEMPTS)throw new Failure(429,"PAIRING_RATE_LIMITED");
+        window.addLast(now);global.addLast(now);
+        if(attempts.size()>1024)attempts.values().removeIf(ArrayDeque::isEmpty);
         byte[] key=validPublicKey(publicKeyB64);
         if(code==null||!code.matches("[A-Z2-9]{10}"))throw new Failure(403,"PAIRING_INVALID");
         try {
@@ -107,6 +108,11 @@ final class DeviceRegistry implements AutoCloseable {
         }catch(Failure f){throw f;}catch(Exception e){throw new Failure(503,"REGISTRY_UNAVAILABLE");}
     }
 
+    private ArrayDeque<Instant> window(String key,Instant now) {
+        var q=attempts.computeIfAbsent(key,k->new ArrayDeque<>());
+        while(!q.isEmpty()&&q.peekFirst().isBefore(now.minus(ATTEMPT_WINDOW)))q.pollFirst();
+        return q;
+    }
     private static byte[] randomBytes(int n){byte[] b=new byte[n];RANDOM.nextBytes(b);return b;}
 
     private static byte[] validPublicKey(String b64) {

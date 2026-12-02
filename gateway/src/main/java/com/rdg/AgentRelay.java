@@ -33,7 +33,9 @@ final class AgentRelay implements WebSocket.Listener, AutoCloseable {
     private final StringBuilder textBuffer=new StringBuilder();
     private final List<ByteBuffer> binaryParts=new ArrayList<>();
     private int binaryBytes;
-    private volatile WebSocket upstream;
+    /** The agent side of the relay: a socket this gateway dialled (single-node mode) or a registered device that dialled in. */
+    private interface Upstream {CompletableFuture<?> sendText(String json);void demand();void close();}
+    private volatile Upstream upstream;
     private volatile boolean closed, started;
     private CompletableFuture<?> sendChain=CompletableFuture.completedFuture(null);
     private int pendingUpstream;
@@ -51,11 +53,49 @@ final class AgentRelay implements WebSocket.Listener, AutoCloseable {
         var agent=config.agent();
         String token=agent.token();
         try {
-            upstream=HTTP.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(3))
+            WebSocket socket=HTTP.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(3))
                 .buildAsync(URI.create("ws://"+agent.host()+":"+agent.port()+"/"),this).get(4,TimeUnit.SECONDS);
+            upstream=new Upstream() {
+                public CompletableFuture<?> sendText(String json){return socket.sendText(json,true);}
+                public void demand(){socket.request(1);}
+                // The agent releases every held key and button when the connection ends; abort only if the close handshake stalls.
+                public void close(){try{socket.sendClose(WebSocket.NORMAL_CLOSURE,"").orTimeout(1,TimeUnit.SECONDS).whenComplete((ignored,error)->socket.abort());}catch(Exception e){socket.abort();}}
+            };
         }catch(Exception e){throw new Failure(502,"AGENT_UNAVAILABLE");}
+        return handshake(token);
+    }
+
+    /**
+     * Multi-device mode: the registered device already dialled in and proved its key to the hub, so no token is sent. The hub
+     * grants one exclusive link; the same docs/19 messages then flow over it. Ending the link keeps the device connected.
+     */
+    String connectDevice(DeviceHub hub,String deviceId) {
+        DeviceHub.Link link=hub.attach(deviceId,new DeviceHub.Sink() {
+            public void text(String json){holdUntilStarted();onText(null,json,true);}
+            public void binary(ByteBuffer frame){holdUntilStarted();onBinary(null,frame,true);}
+            public void closed(){onClose(null,WebSocket.NORMAL_CLOSURE,"");}
+        });
+        upstream=new Upstream() {
+            public CompletableFuture<?> sendText(String json){try{link.send(json);return CompletableFuture.completedFuture(null);}catch(Exception e){return CompletableFuture.failedFuture(e);}}
+            public void demand(){}   // the device transport delivers one message at a time and blocks on the browser write
+            public void close(){link.end();}
+        };
+        return handshake("");
+    }
+
+    /**
+     * A dial-in device has no per-message demand, so after its first answer the device transport thread waits here until the
+     * browser has received `ready` and start() opened the flow. Same effect as withholding request(1) from a dialled agent.
+     */
+    private final java.util.concurrent.CountDownLatch startGate=new java.util.concurrent.CountDownLatch(1);
+    private void holdUntilStarted() {
+        if(!ready.isDone()||started||closed)return;
+        try{startGate.await(10,TimeUnit.SECONDS);}catch(InterruptedException e){Thread.currentThread().interrupt();}
+    }
+
+    private String handshake(String token) {
         try {
-            upstream.sendText(AgentPolicy.hello(token,desktop.mode.equals("control"),desktop.clipboard),true).get(2,TimeUnit.SECONDS);
+            upstream.sendText(AgentPolicy.hello(token,desktop.mode.equals("control"),desktop.clipboard)).get(2,TimeUnit.SECONDS);
             String first=ready.get(5,TimeUnit.SECONDS);
             JsonNode message=Config.JSON.readTree(first);
             String type=message.path("t").asText("");
@@ -69,10 +109,10 @@ final class AgentRelay implements WebSocket.Listener, AutoCloseable {
 
     /** After the browser has the {@code ready} message: apply the server-owned initial bitrate and open the flow. */
     void start(DisplayQuality quality) {
-        started=true;
+        started=true;startGate.countDown();
         var rate=Config.JSON.createObjectNode();rate.put("t","rate");rate.put("kbps",AgentPolicy.initialKbps(quality));
         sendUpstream(rate.toString());
-        upstream.request(1);
+        upstream.demand();
     }
 
     /** Browser → agent. The text has already been validated and re-serialised by {@link AgentPolicy#toAgent}. */
@@ -81,7 +121,7 @@ final class AgentRelay implements WebSocket.Listener, AutoCloseable {
             if(closed)return;
             if(pendingUpstream>=MAX_PENDING_UPSTREAM)throw new Failure(429,"RATE_LIMITED");
             pendingUpstream++;
-            sendChain=sendChain.thenCompose(ignored->upstream.sendText(json,true)).whenComplete((socket,error)->{
+            sendChain=sendChain.thenCompose(ignored->upstream.sendText(json)).whenComplete((socket,error)->{
                 synchronized(upstreamLock){pendingUpstream--;}
                 if(error!=null)finish("TRANSPORT_FAILED");
             });
@@ -91,11 +131,12 @@ final class AgentRelay implements WebSocket.Listener, AutoCloseable {
     // ---- agent → browser -------------------------------------------------------------------------------------------
 
     @Override public void onOpen(WebSocket socket) {socket.request(1);}
+    private void demand(){Upstream u=upstream;if(u!=null)u.demand();}
 
     @Override public CompletionStage<?> onText(WebSocket socket,CharSequence data,boolean last) {
         textBuffer.append(data);
         if(textBuffer.length()>AgentPolicy.MAX_TEXT){protocolViolation();return null;}
-        if(!last){socket.request(1);return null;}
+        if(!last){demand();return null;}
         String message=textBuffer.toString();textBuffer.setLength(0);
         try {
             String out=policy.fromAgent(message);
@@ -110,7 +151,7 @@ final class AgentRelay implements WebSocket.Listener, AutoCloseable {
             if(!started)ready.completeExceptionally(f);else fail(f.code);
             return null;
         }catch(IOException e){finish("TRANSPORT_FAILED");return null;}
-        if(!closed)socket.request(1);
+        if(!closed)demand();
         return null;
     }
 
@@ -119,7 +160,7 @@ final class AgentRelay implements WebSocket.Listener, AutoCloseable {
         ByteBuffer copy=ByteBuffer.allocate(data.remaining());copy.put(data);copy.flip();
         binaryBytes+=copy.remaining();binaryParts.add(copy);
         if(binaryBytes>AgentPolicy.MAX_VIDEO+AgentPolicy.VIDEO_HEADER){protocolViolation();return null;}
-        if(!last){socket.request(1);return null;}
+        if(!last){demand();return null;}
         ByteBuffer frame=ByteBuffer.allocate(binaryBytes);for(ByteBuffer part:binaryParts)frame.put(part);frame.flip();
         binaryParts.clear();binaryBytes=0;
         try {
@@ -127,7 +168,7 @@ final class AgentRelay implements WebSocket.Listener, AutoCloseable {
             sendBrowserBinary(frame);
         }catch(Failure f){fail(f.code);return null;}
         catch(IOException e){finish("TRANSPORT_FAILED");return null;}
-        if(!closed)socket.request(1);
+        if(!closed)demand();
         return null;
     }
 
@@ -170,11 +211,8 @@ final class AgentRelay implements WebSocket.Listener, AutoCloseable {
 
     @Override public void close() {
         if(closed)return;
-        closed=true;
-        WebSocket socket=upstream;
-        if(socket==null)return;
-        // The agent releases every held key and button when the connection ends; abort only if the close handshake stalls.
-        try{socket.sendClose(WebSocket.NORMAL_CLOSURE,"").orTimeout(1,TimeUnit.SECONDS).whenComplete((ignored,error)->socket.abort());}
-        catch(Exception e){socket.abort();}
+        closed=true;startGate.countDown();
+        Upstream u=upstream;
+        if(u!=null)u.close();
     }
 }

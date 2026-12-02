@@ -65,30 +65,76 @@ class DeviceHubTest {
         assertFalse(p1.closed);clock.advance(DeviceHub.HANDSHAKE_TIMEOUT.toSeconds()+1);hub.sweep();assertTrue(p1.closed,"unfinished handshake is closed");
     }
 
-    @Test void newerVerifiedConnectionReplacesTheOldOne() throws Exception {
-        var d=pair("o","Mac");var first=new Peer();var second=new Peer();
-        var c1=connect(d,first);var c2=connect(d,second);
-        assertTrue(first.closed);assertFalse(second.closed);assertEquals("ONLINE",hub.status(d.id()));
-        c1.onClose();assertEquals("ONLINE",hub.status(d.id()),"closing the replaced connection does not take the device offline");
-        assertTrue(hub.sendToAgent(d.id(),"{\"t\":\"x\"}"));assertEquals("{\"t\":\"x\"}",second.received.get(second.received.size()-1));
+    static final class Recorder implements DeviceHub.Sink {
+        final List<String> texts=new ArrayList<>();int binaries,closed;
+        public void text(String json){texts.add(json);}
+        public void binary(java.nio.ByteBuffer frame){binaries++;}
+        public void closed(){closed++;}
     }
 
-    @Test void sendToAgentNeverQueuesForAnOfflineDevice() throws Exception {
-        var d=pair("o","Mac");assertFalse(hub.sendToAgent(d.id(),"{\"t\":\"k\"}"));
-        var peer=new Peer();var c=connect(d,peer);c.onClose();assertFalse(hub.sendToAgent(d.id(),"{\"t\":\"k\"}"));
-        var again=new Peer();connect(d,again);assertFalse(again.received.stream().anyMatch(m->m.contains("\"k\"")),"nothing replayed after reconnect");
+    @Test void newerVerifiedConnectionReplacesTheOldOneAndEndsItsSession() throws Exception {
+        var d=pair("o","Mac");var first=new Peer();var second=new Peer();
+        var c1=connect(d,first);var sink=new Recorder();hub.attach(d.id(),sink);
+        connect(d,second);
+        assertTrue(first.closed);assertFalse(second.closed);assertEquals("ONLINE",hub.status(d.id()));assertEquals(1,sink.closed,"the session on the replaced connection ends");
+        c1.onClose();assertEquals("ONLINE",hub.status(d.id()),"closing the replaced connection does not take the device offline");
+    }
+
+    @Test void attachNeedsAnOnlineDeviceAndIsExclusive() throws Exception {
+        var d=pair("o","Mac");
+        assertEquals("AGENT_UNAVAILABLE",assertThrows(Failure.class,()->hub.attach(d.id(),new Recorder())).code,"not connected");
+        var peer=new Peer();connect(d,peer);
+        var link=hub.attach(d.id(),new Recorder());
+        assertEquals("CONTROL_BUSY",assertThrows(Failure.class,()->hub.attach(d.id(),new Recorder())).code,"one controller per device");
+        link.send("{\"t\":\"k\"}");assertEquals("{\"t\":\"k\"}",peer.received.get(peer.received.size()-1));
+        clock.advance(DeviceHub.HEARTBEAT_STALE.toSeconds()+1);
+        link.end();
+        assertEquals("AGENT_UNAVAILABLE",assertThrows(Failure.class,()->hub.attach(d.id(),new Recorder())).code,"stale heartbeat is not ONLINE");
+    }
+
+    @Test void sessionTrafficIsForwardedAndLateTrafficAfterEndNeverReachesTheNextSession() throws Exception {
+        var d=pair("o","Mac");var peer=new Peer();var c=connect(d,peer);
+        var one=new Recorder();var link=hub.attach(d.id(),one);
+        c.onMessage("{\"t\":\"status\",\"x\":1}");c.onBinary(java.nio.ByteBuffer.allocate(20));c.onMessage("{\"t\":\"heartbeat\"}");
+        assertEquals(List.of("{\"t\":\"status\",\"x\":1}"),one.texts,"heartbeats stay in the hub");assertEquals(1,one.binaries);
+        link.end();assertEquals("{\"t\":\"end\"}",peer.received.get(peer.received.size()-1));
+        assertThrows(IllegalStateException.class,()->link.send("{\"t\":\"k\"}"),"an ended link cannot send; nothing is queued");
+        assertEquals("CONTROL_BUSY",assertThrows(Failure.class,()->hub.attach(d.id(),new Recorder())).code,"busy until the agent confirms");
+        c.onBinary(java.nio.ByteBuffer.allocate(20));c.onMessage("{\"t\":\"status\",\"x\":2}");   // still in flight from the old session
+        assertEquals(1,one.binaries);assertEquals(1,one.texts.size());assertFalse(peer.closed,"late traffic is discarded, not a violation");
+        c.onMessage("{\"t\":\"ended\"}");
+        var two=new Recorder();hub.attach(d.id(),two);
+        assertTrue(two.texts.isEmpty());assertEquals(0,two.binaries);assertEquals(0,one.closed);
+    }
+
+    @Test void anAgentThatNeverConfirmsTheEndIsDropped() throws Exception {
+        var d=pair("o","Mac");var peer=new Peer();connect(d,peer);
+        hub.attach(d.id(),new Recorder()).end();
+        clock.advance(DeviceHub.ENDING_TIMEOUT.toSeconds()+1);hub.sweep();
+        assertTrue(peer.closed);assertEquals("UNKNOWN",hub.status(d.id()));
+    }
+
+    @Test void sessionTrafficOutsideASessionIsAViolationAndDeviceLossClosesTheSink() throws Exception {
+        var d=pair("o","Mac");var peer=new Peer();var c=connect(d,peer);
+        c.onBinary(java.nio.ByteBuffer.allocate(20));assertTrue(peer.closed,"video with no controller attached");
+        var p2=new Peer();var c2=connect(d,p2);var sink=new Recorder();var link=hub.attach(d.id(),sink);
+        c2.onClose();assertEquals(1,sink.closed);assertThrows(IllegalStateException.class,()->link.send("{\"t\":\"k\"}"));
+        var p3=new Peer();connect(d,p3);assertFalse(p3.received.stream().anyMatch(m->m.contains("\"k\"")),"nothing replayed after reconnect");
     }
 
     @Test void devicesAreIsolated() throws Exception {
-        var a=pair("o","MacA");var b=pair("o","MacB");var pa=new Peer();var pb=new Peer();connect(a,pa);connect(b,pb);
-        hub.sendToAgent(a.id(),"{\"t\":\"for-a\"}");
+        var a=pair("o","MacA");var b=pair("o","MacB");var pa=new Peer();var pb=new Peer();var ca=connect(a,pa);var cb=connect(b,pb);
+        var sa=new Recorder();var sb=new Recorder();var la=hub.attach(a.id(),sa);hub.attach(b.id(),sb);
+        la.send("{\"t\":\"for-a\"}");ca.onMessage("{\"t\":\"from-a\",\"pad\":\"0000000000000000\"}");
         assertTrue(pa.received.contains("{\"t\":\"for-a\"}"));assertFalse(pb.received.contains("{\"t\":\"for-a\"}"));
+        assertEquals(1,sa.texts.size());assertTrue(sb.texts.isEmpty());
     }
 
     @Test void revokeDropsTheLiveConnectionAndRefusesReconnectAndForeignRevoke() throws Exception {
         var d=pair("owner","Mac");var peer=new Peer();connect(d,peer);
         assertEquals(404,assertThrows(Failure.class,()->hub.revoke("intruder",d.id())).status);assertEquals("ONLINE",hub.status(d.id()));
-        hub.revoke("owner",d.id());assertTrue(peer.closed);assertEquals("UNKNOWN",hub.status(d.id()));
+        var sink=new Recorder();hub.attach(d.id(),sink);
+        hub.revoke("owner",d.id());assertTrue(peer.closed);assertEquals(1,sink.closed,"revocation ends the live session");assertEquals("UNKNOWN",hub.status(d.id()));
         var again=new Peer();connect(d,again);assertTrue(again.closed);assertEquals("UNKNOWN",hub.status(d.id()));
     }
 
