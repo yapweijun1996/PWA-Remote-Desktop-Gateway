@@ -8,6 +8,20 @@ A browser-based remote desktop alternative:
 - **Controlled side:** a small Remote Desktop Agent on macOS, Windows or Linux, started at boot.
 - **Infrastructure:** one public hostname (`remote.yapweijun1996.com`), one Cloudflare Tunnel (Free plan) and one `cloudflared` on the central gateway host. Devices are told apart by a server-owned Device ID, never by a new domain.
 
+## Owner-confirmed requirements (multi-device mode)
+IDs use the `RDG-MD-` prefix because `RDG-001`…`RDG-016` already exist in `PROGRESS.md` and the test plan with different meanings.
+
+| ID | Requirement | Design consequence / evidence needed |
+| --- | --- | --- |
+| RDG-MD-001 | One public domain only | Device ID in path/API, no per-device hostname. Test: no second hostname in any config |
+| RDG-MD-002 | One Cloudflare Tunnel only | One `cloudflared` on the central gateway host; agents never run the shared Tunnel (D7). Test: config review |
+| RDG-MD-003 | Cloudflare Free plan | No paid Cloudflare feature. Free limits are unverified (NOT_RUN) |
+| RDG-MD-004 | Controlled computers install RDG Agent | Agent scope above; signed installers are D5 |
+| RDG-MD-005 | Controller installs nothing | Browser/PWA only; no VPN, WARP or helper app. Test: fresh-profile browser run |
+| RDG-MD-006 | Cloudflare Access Email OTP login | JWT verified on every API and WebSocket upgrade (AGENTS.md) |
+| RDG-MD-007 | Cross-network, multi-computer | Agents dial out; works behind NAT. Test: devices on at least two separate networks (BLOCKED until available) |
+| RDG-MD-008 | No VPN, Tailscale or paid VPS | The central gateway runs on owner-owned always-on hardware; if it is off, every device is unreachable (single point of failure, accepted for v1) |
+
 ## Relationship to existing decisions
 - **ADR-003 (independent Mac nodes, one Tunnel route each)** is superseded *for the new multi-device mode only*. The single-node mode stays supported and unchanged.
 - **ADR-015 and `docs/19_HOST_AGENT_PROTOCOL.md`** already define a native macOS agent (ScreenCaptureKit, H.264, CGEvent input) and a validating gateway relay. This roadmap reuses that protocol and the relay rules; it changes how the agent is *reached* (agent dials out instead of the gateway dialling the Mac) and adds a device registry.
