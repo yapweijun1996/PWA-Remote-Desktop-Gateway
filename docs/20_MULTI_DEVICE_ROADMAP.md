@@ -39,6 +39,14 @@ agent   ──wss /agent/*──▶ same hostname ──(service token or gatewa
 - The `/agent/*` path cannot use interactive OTP. Options: an Access Service Token, or a path-level bypass **only if** the gateway itself verifies a per-device signature. Choice is an open decision (D3).
 - Free-plan limits (Access seat cap, WebSocket idle timeout, terms for sustained streaming traffic) must be checked against current Cloudflare documentation before any deployment. They are not verified here.
 
+## RDG Agent (the only software on a controlled computer)
+- One lightweight program per OS, named **RDG Agent**: macOS (extends the existing `agent/macos`), Windows and Linux.
+- It does four things only: pair once with a code, keep an outbound `wss` connection to the gateway, capture the screen, inject keyboard/mouse (plus consented plain-text clipboard) using the doc 19 message set.
+- It opens **no inbound port**, includes no VPN and no `cloudflared`, and runs no shell or file-transfer feature.
+- It starts at boot (launchd / Windows service / systemd) and reconnects with backoff; it holds its device private key in an OS-protected or 0600 file and never logs input, clipboard, screens or tokens.
+- Uninstall or **Revoke** in the dashboard removes the device; a revoked agent is refused on next connect and live sessions are closed.
+- "Lightweight" is a target, not a claim: CPU, memory and bandwidth budgets are measured in M1/M3/M4 and recorded before any number is advertised.
+
 ## Device registry and pairing
 - Device records live server-side (database, not browser-controlled): `id`, `label`, `targetOS`, `ownerSubject`, `allowedUsers`, `publicKey`, `status`, `createdAt`, `revokedAt`.
 - Browser requests carry a Device ID only. They never carry host, port, protocol, token or password.
