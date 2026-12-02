@@ -109,6 +109,7 @@ final class Sessions implements AutoCloseable {
     static final int MAX_DEVICE_DESKTOPS=8;
     /** Enables multi-device mode: intents may target a registered device the signed-in subject owns. */
     void useRegistry(DeviceRegistry registry){this.registry=registry;}
+    boolean registryEnabled(){return registry!=null;}
     synchronized void bindTrusted(App app,String deviceId) {
         if(trustedStore==null)return;
         var current=trustedStore.verifyDevice(deviceId);

@@ -232,3 +232,9 @@ Owner decisions: **D3 = option 1** (path bypass for `/agent/*`, gateway verifies
 - Revoke during a live view session (`DELETE /api/registry/devices/{id}` → 200): browser socket closed, 0 video frames after the revoke (84 before), device list empty, new intent → 404 `DEVICE_UNKNOWN`, second revoke → 404 `DEVICE_NOT_FOUND`. No error message preceded the close on the browser socket (close code 1000).
 - Recovery: the revoked identity file was set aside, a new pairing code issued, the agent re-paired and reached `ONLINE` under a new device id.
 - NOT VERIFIED: clipboard over dial-out, autostart in dial mode after reboot, long-session stability, Cloudflare Free-plan limits, the PWA UI path (M2), Windows/Linux agents.
+
+## Update 2026-12-02 (M2): device list, Add device and revoke in the PWA
+- Gateway: `/api/diagnostics` reports `deviceRegistryEnabled`; a revocation during a live session sends the browser `{"t":"error","code":"DEVICE_REVOKED"}` before the close (new `DeviceHub.Sink.revoked()`), an ordinary device loss does not.
+- PWA 1.5.0: `web/src/device-registry.mjs` (pure helpers, 7 tests) and launcher wiring in `app.mjs`: registered device cards with the reported state (Online/Offline/Unknown; a failed listing shows Unknown), selection, connect with `deviceId` + `backend: agent` only, a 10 s status poll while the launcher is visible and idle, Add device dialog (one-time code, countdown, command without the code, code removed on close/expiry/pairing), revoke behind a confirmation that names the device. With the flag off the launcher is unchanged.
+- Evidence: 276 unit tests, 181 gateway tests, browser suites 26 + 13 unchanged, new `npm run test:registry-browser` 8 checks (registry API is a labelled test double in that file; it proves page behaviour only).
+- NOT VERIFIED here: Safari/iOS rendering of the new dialogs, Windows/Linux agents (only macOS can be paired from the UI).

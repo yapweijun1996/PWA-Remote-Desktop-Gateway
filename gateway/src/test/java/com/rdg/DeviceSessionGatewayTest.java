@@ -100,6 +100,7 @@ class DeviceSessionGatewayTest {
         @Override public CompletionStage<?> onClose(WebSocket ws,int code,String reason){closed.set(true);return null;}
         @Override public void onError(WebSocket ws,Throwable t){closed.set(true);}
         boolean has(String type){return texts.stream().anyMatch(t->t.contains("\"t\":\""+type+"\""));}
+        boolean code(String code){return texts.stream().anyMatch(t->t.contains("\"t\":\"error\"")&&t.contains("\"code\":\""+code+"\""));}
         String error(){return texts.stream().filter(t->t.contains("\"t\":\"error\"")).findFirst().orElse(null);}
     }
     HttpResponse<String> intentFor(String deviceId,String backend) throws Exception {
@@ -190,6 +191,8 @@ class DeviceSessionGatewayTest {
         var browser=browse(Config.JSON.readTree(intentFor(device.id,"agent").body()).path("intentId").asText());until(()->browser.has("ready"));
         assertEquals(200,call("DELETE","/api/registry/devices/"+device.id,null).statusCode());
         until(()->device.closed.get()&&browser.closed.get());
+        assertTrue(browser.code("DEVICE_REVOKED"),"the browser is told why the session ended");
+        assertTrue(Config.JSON.readTree(call("GET","/api/diagnostics",null).body()).path("deviceRegistryEnabled").asBoolean());
         assertEquals(404,intentFor(device.id,"agent").statusCode());
         var returning=device;returning.closed.set(false);returning.ready.set(false);returning.connect();until(returning.closed::get);assertFalse(returning.ready.get());
         assertFalse(Config.JSON.readTree(call("GET","/api/session",null).body()).path("activeDesktop").asBoolean());
@@ -198,7 +201,7 @@ class DeviceSessionGatewayTest {
     @Test void deviceLossEndsTheBrowserSessionAndInputIsNeverReplayed() throws Exception {
         var device=new Device().pair().connect();
         var browser=browse(Config.JSON.readTree(intentFor(device.id,"agent").body()).path("intentId").asText());until(()->browser.has("ready"));
-        device.socket.abort();until(browser.closed::get);
+        device.socket.abort();until(browser.closed::get);assertFalse(browser.code("DEVICE_REVOKED"),"an ordinary loss is not reported as a revocation");
         device.closed.set(false);device.ready.set(false);device.received.clear();device.connect();assertTrue(device.ready.get());
         Thread.sleep(200);assertTrue(device.received.isEmpty(),"no input or session is replayed to the reconnected device");
         assertEquals("ONLINE",status(device.id));

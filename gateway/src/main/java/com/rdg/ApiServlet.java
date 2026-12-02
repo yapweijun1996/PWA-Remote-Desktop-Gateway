@@ -59,7 +59,7 @@ final class ApiServlet extends HttpServlet {
                 send(res,200,list);
             }else if(method.equals("GET")&&path.equals("/api/diagnostics")) {
                 var diagnostics=new LinkedHashMap<String,Object>(Map.of("build","1.0.0","guacamole","1.6.0","nodeId",config.nodeId(),"keysyms",config.keysyms(),"clipboardLimit",16384,"remoteResize",false,"directLocalIME",false));
-                diagnostics.putAll(config.desktopStatus());diagnostics.put("trustedDevicesEnabled",trusted!=null);
+                diagnostics.putAll(config.desktopStatus());diagnostics.put("trustedDevicesEnabled",trusted!=null);diagnostics.put("deviceRegistryEnabled",sessions.registryEnabled());
                 diagnostics.put("backends",config.backends());diagnostics.put("displayQualities",DisplayQuality.ids());diagnostics.put("displayQualityRequiresReconnect",true);send(res,200,diagnostics);
             }
             else if(method.equals("GET")&&path.equals("/api/history"))send(res,200,sessions.audit.history(app.ref));

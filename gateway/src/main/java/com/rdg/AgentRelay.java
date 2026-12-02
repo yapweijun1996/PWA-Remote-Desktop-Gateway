@@ -74,6 +74,8 @@ final class AgentRelay implements WebSocket.Listener, AutoCloseable {
             public void text(String json){holdUntilStarted();onText(null,json,true);}
             public void binary(ByteBuffer frame){holdUntilStarted();onBinary(null,frame,true);}
             public void closed(){onClose(null,WebSocket.NORMAL_CLOSURE,"");}
+            // Fixed code so the browser can say why the picture stopped; before start() it is an ordinary refusal.
+            public void revoked(){if(started)fail("DEVICE_REVOKED");else closed();}
         });
         upstream=new Upstream() {
             public CompletableFuture<?> sendText(String json){try{link.send(json);return CompletableFuture.completedFuture(null);}catch(Exception e){return CompletableFuture.failedFuture(e);}}

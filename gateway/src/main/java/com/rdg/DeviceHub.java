@@ -18,7 +18,9 @@ import java.util.*;
 final class DeviceHub {
     interface Channel {void send(String json);void close();}
     /** Receiver of one controller session. Called on the device transport thread, never under the hub lock. */
-    interface Sink {void text(String json);void binary(ByteBuffer frame);void closed();}
+    interface Sink {void text(String json);void binary(ByteBuffer frame);void closed();
+        /** The device was revoked while this session was live; the default treats it like any other close. */
+        default void revoked(){closed();}}
     static final Duration HANDSHAKE_TIMEOUT=Duration.ofSeconds(5), HEARTBEAT_STALE=Duration.ofSeconds(30), ENDING_TIMEOUT=Duration.ofSeconds(5);
     static final String PROTOCOL="rdg-device.v1";
     private static final SecureRandom RANDOM=new SecureRandom();
@@ -145,10 +147,13 @@ final class DeviceHub {
 
     /** Revocation: drop the live connection (and its session) at once; the registry refuses any reconnect. */
     void revoke(String subject,String deviceId) {
+        Sink revokedSink=null;
         synchronized(this) {
             registry.revoke(subject,deviceId);
-            Connection c=ready.get(deviceId);if(c!=null)c.drop();
+            Connection c=ready.get(deviceId);
+            if(c!=null){revokedSink=c.sink;c.sink=null;c.drop();}
         }
+        if(revokedSink!=null)try{revokedSink.revoked();}catch(Exception ignored){}   // outside the lock, like flush()
         flush();
     }
 }

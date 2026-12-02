@@ -1,0 +1,186 @@
+/**
+ * Launcher checks for registered devices (docs/20, M2): production PWA in Chromium against the disposable agent fixture. The
+ * registry API is answered here by LABELLED TEST DOUBLES (the fixture gateway runs without a registry); a registered device's
+ * session is redirected to the fixture's local agent peer. It proves the page's behaviour only. The gateway's own registry,
+ * pairing and routing are proved by the Java suites and by the recorded live rehearsal, not by this file.
+ */
+import {createRequire} from 'node:module';
+import {readFileSync,mkdirSync} from 'node:fs';
+import {writeArtifact} from '../scripts/atomic-artifact.mjs';
+import {endWorkspace} from './workspace-controls-helper.mjs';
+const require=createRequire(import.meta.url),{chromium}=require(process.env.RDG_PLAYWRIGHT_MODULE??'playwright');
+const url=process.env.RDG_FIXTURE_URL;
+if(!url?.startsWith('https://127.0.0.1:'))throw new Error('Loopback HTTPS agent fixture required');
+mkdirSync('output/playwright',{recursive:true});
+const browser=await chromium.launch({headless:true,executablePath:process.env.RDG_TEST_CHROMIUM,args:['--ignore-certificate-errors']});
+const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:1280,height:900},serviceWorkers:'block',permissions:['clipboard-read','clipboard-write']});
+const page=await context.newPage(),results=[],errors=[];let consoleErrors=0;
+page.on('pageerror',error=>errors.push(error.message));
+page.on('console',message=>{if(message.type()==='error'&&!message.text().includes('Failed to load resource'))consoleErrors++;});
+const pass=name=>results.push({test:name,status:'PASS',level:'LOCAL_FIXTURE_WITH_REGISTRY_TEST_DOUBLE'});
+const check=(condition,name)=>{if(!condition)throw new Error(name);};
+const waitState=value=>page.waitForFunction(value=>document.getElementById('status')?.textContent===value,value,{timeout:15000});
+const until=async(condition,name,ms=8000)=>{const end=Date.now()+ms;while(Date.now()<end){if(await condition())return;await page.waitForTimeout(50);}throw new Error('Timed out: '+name);};
+const id=n=>'dev_'+String(n).padStart(24,'0');
+
+// ---- registry test double -------------------------------------------------------------------------------------------
+const double={enabled:false,listFails:false,devices:[],pairing:{ttlMs:600000,status:201,code:'E2PXBHGF7H'},pairingBodies:[],revoked:[],intentBodies:[],revokeSocket:false};
+let localId=null;
+const json=(route,status,body)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(body)});
+await page.route('**/api/diagnostics',async route=>{const response=await route.fetch(),body=await response.json();if(double.enabled)body.deviceRegistryEnabled=true;await json(route,200,body);});
+await page.route('**/api/devices',async route=>{const response=await route.fetch(),body=await response.json();localId=body[0].id;await json(route,200,body);});
+await page.route('**/api/registry/devices',route=>double.listFails?json(route,503,{code:'REGISTRY_UNAVAILABLE'}):json(route,200,double.devices));
+await page.route('**/api/registry/devices/*',route=>{
+  if(route.request().method()!=='DELETE')return json(route,404,{code:'NOT_FOUND'});
+  const target=route.request().url().split('/').pop();double.revoked.push(target);double.devices=double.devices.filter(device=>device.id!==target);return json(route,200,{revoked:true});
+});
+await page.route('**/api/registry/pairing-codes',route=>{
+  double.pairingBodies.push(route.request().postDataJSON());
+  if(double.pairing.status!==201)return json(route,double.pairing.status,{code:double.pairing.failure});
+  return json(route,201,{code:double.pairing.code,expiresAt:new Date(Date.now()+double.pairing.ttlMs).toISOString()});
+});
+// A registered device's intent is recorded as the page sent it, then pointed at the fixture's local agent peer.
+await page.route('**/api/connect-intents',route=>{
+  const body=route.request().postDataJSON();double.intentBodies.push(body);
+  if(String(body.deviceId).startsWith('dev_'))return route.continue({postData:JSON.stringify({...body,deviceId:localId})});
+  return route.continue();
+});
+await page.routeWebSocket(/\/ws\/agent\//,socket=>{
+  const server=socket.connectToServer();
+  server.onMessage(message=>{
+    socket.send(message);
+    if(double.revokeSocket&&typeof message==='string'&&JSON.parse(message).t==='ready'){double.revokeSocket=false;setTimeout(()=>{socket.send(JSON.stringify({t:'error',code:'DEVICE_REVOKED'}));socket.close({code:1000});},600);}
+  });
+  socket.onMessage(message=>server.send(message));
+  socket.onClose((code,reason)=>server.close({code,reason}));
+  server.onClose((code,reason)=>socket.close({code,reason}));
+});
+const card=label=>page.locator('#deviceList .device',{has:page.getByRole('heading',{name:label,exact:true})});
+const refresh=async()=>{await page.locator('#refreshDevices').click();await until(async()=>!await page.locator('#refreshDevices').isDisabled(),'refresh finished');};
+
+try {
+  // ---- registry off: nothing new on the page -------------------------------------------------------------------------
+  await page.goto(url);await waitState('READY');
+  check(await page.locator('#addDevice').isHidden(),'Add device stays hidden while the registry is off');
+  check(await page.locator('#deviceList .device.registered').count()===0,'No registered cards while the registry is off');
+  check(await page.locator('#deviceList .device').count()===1,'The local device card is unchanged');
+  pass('Registry off: the launcher is unchanged (no Add device, no registered cards)');
+
+  // ---- listing: display facts only, never a fabricated ONLINE -------------------------------------------------------
+  double.enabled=true;
+  double.devices=[
+    {id:id(1),label:'Office Mac',targetOs:'macos',status:'ONLINE',host:'10.0.0.9',port:5900,protocol:'vnc',launchUrl:'https://evil.example/'},
+    {id:id(2),label:'<img src=x onerror=window.__xss=1>',targetOs:'macos',status:'OFFLINE'},
+    {id:id(3),label:'Lab Mac',targetOs:'macos',status:'online'},
+    {id:'dev_bad',label:'Malformed',targetOs:'macos',status:'ONLINE'}];
+  await page.reload();await waitState('READY');
+  check(await page.locator('#addDevice').isVisible(),'Add device is offered when the registry is on');
+  check(await page.locator('#deviceList .device.registered').count()===3,'Only well-formed registered devices are listed');
+  check((await card('Office Mac').locator('.device-status strong').innerText())==='Online','A device the gateway reports ONLINE shows Online');
+  check((await card('Lab Mac').locator('.device-status strong').innerText())==='Unknown','An unrecognised status shows Unknown, never Online');
+  check(await card('Lab Mac').getByRole('button',{name:'Prepare connection'}).isDisabled(),'An Unknown device cannot be chosen');
+  const hostile=page.locator('#deviceList .device.registered').nth(1);
+  check((await hostile.locator('h3').innerText()).includes('<img')&&await hostile.locator('h3 img').count()===0&&!await page.evaluate(()=>window.__xss),'A label is shown as text, never as markup');
+  check((await hostile.locator('.device-status strong').innerText())==='Offline'&&await hostile.getByRole('button',{name:'Prepare connection'}).isDisabled(),'An Offline device cannot be chosen');
+  check(!(await page.locator('#deviceList').innerHTML()).match(/10\.0\.0\.9|5900|evil\.example/),'Target-like fields in a listing are not rendered');
+  check(await page.locator('#deviceList .device.selected').count()===1&&await page.locator('#deviceList .device.selected.registered').count()===0,'The local device stays the default choice');
+  pass('Listing: Online/Offline/Unknown as reported, malformed entries dropped, labels as text, no target fields');
+
+  // ---- choosing a registered device and connecting -------------------------------------------------------------------
+  await card('Office Mac').getByRole('button',{name:'Prepare connection'}).click();
+  check(await card('Office Mac').evaluate(node=>node.classList.contains('selected'))&&await page.locator('#deviceList .device.selected').count()===1,'The chosen registered device is the only selected card');
+  check((await page.locator('#connectDevice').innerText())==='Office Mac','The connect panel names the chosen device');
+  check(await page.locator('#backendField').isHidden(),'The engine choice is not offered for a registered device');
+  await page.getByLabel('I agree to control or view this shared desktop.').check();
+  await page.locator('#mode').selectOption('view');double.revokeSocket=true;
+  await page.getByRole('button',{name:'Open desktop',exact:true}).click();
+  await until(()=>double.intentBodies.length===1,'intent sent');
+  const sent=double.intentBodies[0];
+  check(sent.deviceId===id(1)&&sent.backend==='agent','The intent names the registered device and the agent backend');
+  check(JSON.stringify(Object.keys(sent).sort())===JSON.stringify(['backend','deviceId','displayQuality','keyboardProfile','mode']),'The intent carries no host, port, protocol or credential');
+  await until(async()=>(await page.locator('#notice').innerText()).includes('was revoked'),'revocation notice',15000);
+  check(await page.locator('#workspace').isHidden(),'A revoked session returns to the launcher');
+  pass('Connect: intent carries only the device id and backend; a revocation during the session is named as such');
+
+  // ---- polling and failed listings -----------------------------------------------------------------------------------
+  double.devices=double.devices.map(device=>device.id===id(1)?{...device,status:'OFFLINE'}:device);
+  await until(async()=>(await card('Office Mac').locator('.device-status strong').innerText())==='Offline','poll shows Offline',14000);
+  check(await page.locator('#connect').isDisabled(),'Open desktop is disabled once the chosen device is no longer Online');
+  double.devices=double.devices.map(device=>device.id===id(1)?{...device,status:'ONLINE'}:device);double.listFails=true;
+  await until(async()=>(await card('Office Mac').locator('.device-status strong').innerText())==='Unknown','failed poll shows Unknown',14000);
+  check((await page.locator('#deviceList .device.registered .device-status strong').allInnerTexts()).every(text=>text==='Unknown'),'A failed listing shows every device as Unknown, never a stale Online');
+  double.listFails=false;await refresh();
+  check((await card('Office Mac').locator('.device-status strong').innerText())==='Online','A manual refresh shows the reported state again');
+  pass('Polling: status follows the gateway within the poll interval; a failed listing shows Unknown');
+
+  // ---- add device: pairing code lifecycle ----------------------------------------------------------------------------
+  await page.locator('#addDevice').click();
+  check(await page.locator('#addDeviceDialog').evaluate(node=>node.open)&&await page.locator('#pairingPanel').isHidden(),'Add device opens on the form, without a code');
+  check(await page.locator('#newDeviceTarget option').count()===1,'Only systems with a real agent are offered');
+  await page.locator('#newDeviceLabel').fill('   ');await page.locator('#newDeviceLabel').evaluate(node=>node.removeAttribute('required'));await page.locator('#createPairing').click();
+  check(double.pairingBodies.length===0&&(await page.locator('#addDeviceStatus').innerText()).includes('device name'),'A blank name is refused before any request');
+  double.pairing={status:429,failure:'PAIRING_LIMIT'};await page.locator('#newDeviceLabel').fill('Studio Mac');await page.locator('#createPairing').click();
+  await until(async()=>(await page.locator('#addDeviceStatus').innerText()).includes('Too many unused'),'limit message');
+  check(await page.locator('#pairingPanel').isHidden(),'A refused request shows no code');
+  double.pairing={status:201,code:'E2PXBHGF7H',ttlMs:600000};await page.locator('#createPairing').click();
+  await until(()=>page.locator('#pairingPanel').isVisible(),'pairing panel');
+  check(JSON.stringify(double.pairingBodies.at(-1))===JSON.stringify({label:'Studio Mac',targetOs:'macos'}),'The pairing request carries only the label and the system');
+  check((await page.locator('#pairingCode').innerText())==='E2PXB HGF7H','The code is shown in two groups');
+  check((await page.locator('#pairingCommand').innerText())===`rdg-agent --pair --gateway ${url}`&&!(await page.locator('#pairingCommand').innerText()).includes('E2PXB'),'The command names this gateway and never carries the code');
+  check(/^Expires in (10:00|9:5\d)$/.test(await page.locator('#pairingExpiry').innerText()),'The expiry counts down');
+  await page.locator('#copyPairingCode').click();
+  await until(async()=>(await page.evaluate(()=>navigator.clipboard.readText()))==='E2PXBHGF7H','code copied');
+  check(!await page.evaluate(()=>JSON.stringify({...localStorage})+JSON.stringify({...sessionStorage})+location.href).then(text=>text.includes('E2PXBHGF7H')),'The code is not placed in storage or the address');
+  await page.locator('#addDeviceDialog [data-close]').click();
+  await until(async()=>(await page.locator('#pairingCode').textContent())==='','Closing the dialog removes the code from the page',2000);   // the dialog's close event is asynchronous
+  check(!(await page.content()).includes('E2PXB'),'No copy of the code stays anywhere in the document');
+  await page.locator('#addDevice').click();await page.locator('#newDeviceLabel').fill('Studio Mac');double.pairing={status:201,code:'JYVPN65XW4',ttlMs:2500};await page.locator('#createPairing').click();
+  await until(async()=>(await page.locator('#addDeviceStatus').innerText()).includes('expired'),'expiry message',6000);
+  check((await page.locator('#pairingCode').textContent())===''&&await page.locator('#addDeviceForm').isVisible(),'An expired code is removed and the form returns');
+  double.pairing={status:201,code:'E2PXBHGF7H',ttlMs:600000};await page.locator('#createPairing').click();await until(()=>page.locator('#pairingPanel').isVisible(),'second pairing panel');
+  double.devices=[...double.devices,{id:id(9),label:'Studio Mac',targetOs:'macos',status:'UNKNOWN'}];
+  await until(async()=>(await page.locator('#addDeviceStatus').innerText()).includes('“Studio Mac” is paired'),'paired message',9000);
+  check((await page.locator('#pairingCode').textContent())===''&&await page.locator('#pairingPanel').isHidden(),'The code is removed once the device is paired');
+  await page.locator('#addDeviceDialog [data-close]').click();
+  check(await card('Studio Mac').count()===1&&(await card('Studio Mac').locator('.device-status strong').innerText())==='Unknown','The new device is listed as Unknown until its agent connects');
+  pass('Add device: validation, limits, code shown once with countdown, removed on close, expiry and pairing');
+
+  // ---- revoke with confirmation --------------------------------------------------------------------------------------
+  await card('Studio Mac').locator('.device-menu > summary').click();await card('Studio Mac').getByRole('button',{name:'Revoke device'}).click();
+  check(await page.locator('#revokeDeviceDialog').evaluate(node=>node.open)&&(await page.locator('#revokeDeviceText').innerText()).includes('“Studio Mac”'),'Revoke asks first and names the device');
+  await page.locator('#revokeDeviceDialog [data-close]').click();
+  check(double.revoked.length===0&&await card('Studio Mac').count()===1,'Cancel revokes nothing');
+  await card('Office Mac').getByRole('button',{name:'Prepare connection'}).click();
+  await card('Office Mac').locator('.device-menu > summary').click();await card('Office Mac').getByRole('button',{name:'Revoke device'}).click();await page.locator('#confirmRevokeDevice').click();
+  await until(async()=>await card('Office Mac').count()===0,'revoked card removed');
+  check(JSON.stringify(double.revoked)===JSON.stringify([id(1)]),'Exactly the confirmed device is revoked');
+  check((await page.locator('#notice').innerText()).includes('“Office Mac” was revoked'),'The revoke is confirmed by name');
+  check((await page.locator('#connectDevice').innerText())!=='Office Mac'&&await page.locator('#deviceList .device.selected.registered').count()===0,'The revoked device is no longer the chosen target (the choice falls back to the local device)');
+  check(await page.locator('#revokeDeviceDialog').evaluate(node=>!node.open),'The confirmation closes after the revoke');
+  pass('Revoke: confirmation names the device, cancel does nothing, confirm removes it and clears the choice');
+
+  // ---- the local device still works beside registered ones ----------------------------------------------------------
+  await page.locator('#deviceList .device:not(.registered)').getByRole('button',{name:'Prepare connection'}).click();
+  check(await page.locator('#deviceList .device.selected:not(.registered)').count()===1&&await page.locator('#backendField').isVisible(),'The local device can be chosen again and offers its engine choice');
+  await page.getByLabel('I agree to control or view this shared desktop.').check();await page.locator('#mode').selectOption('view');
+  await page.getByRole('button',{name:'Open desktop',exact:true}).click();await waitState('CONNECTED');
+  check(double.intentBodies.at(-1).deviceId===localId,'The local device connects with its own id');
+  await endWorkspace(page);await waitState('READY');
+  pass('Local device: selectable again and connects as before');
+
+  // ---- phone width ---------------------------------------------------------------------------------------------------
+  await page.setViewportSize({width:375,height:812});await page.locator('#addDevice').click();
+  const overflow=await page.evaluate(()=>({page:document.documentElement.scrollWidth>document.documentElement.clientWidth,dialog:(()=>{const d=document.getElementById('addDeviceDialog');return d.scrollWidth>d.clientWidth;})()}));
+  check(!overflow.page&&!overflow.dialog,'No horizontal scrolling at phone width with the dialog open');
+  check(await page.locator('#addDevice').evaluate(node=>{const r=node.getBoundingClientRect();return r.width>=44&&r.height>=44;}),'Add device keeps a 44px tap target');
+  await page.locator('#addDeviceDialog [data-close]').click();
+  pass('Phone width: no horizontal overflow, 44px tap target');
+
+  check(errors.length===0,'Browser JavaScript errors: '+errors.join(';'));check(consoleErrors===0,'Unexpected console errors: '+consoleErrors);
+  await writeArtifact('qa/implementation/registry-browser-results.json',JSON.stringify({status:'PASS',browser:browser.version(),build:JSON.parse(readFileSync('web/dist/build.json','utf8')).build,fixture:true,registryTestDouble:true,realMac:false,realAgent:false,results,errors,consoleErrors},null,2)+'\n');
+  console.log(JSON.stringify({browser:browser.version(),passed:results.length,errors:errors.length}));
+}catch(error){
+  await page.screenshot({path:'output/playwright/registry-browser-failure.png',fullPage:true}).catch(()=>{});
+  console.error(JSON.stringify({failure:error.message,passed:results.map(result=>result.test),state:await page.locator('#status').innerText().catch(()=>null),notice:await page.locator('#notice').innerText().catch(()=>null),errors}));
+  throw error;
+}finally{await browser.close();}
