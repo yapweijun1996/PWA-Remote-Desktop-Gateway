@@ -71,6 +71,20 @@ agent   ──wss /agent/*──▶ same hostname ──(service token or gatewa
 - The `/agent/*` path cannot use interactive OTP. Options: an Access Service Token, or a path-level bypass **only if** the gateway itself verifies a per-device signature. Choice is an open decision (D3).
 - Free-plan limits (Access seat cap, WebSocket idle timeout, terms for sustained streaming traffic) must be checked against current Cloudflare documentation before any deployment. They are not verified here.
 
+## Key architectural change
+Existing system: **One Gateway = One Device** (the gateway dials one fixed local target). New system: **One Gateway = Multiple Devices**. This is not a UI change. It needs a central Relay that holds one authenticated Agent connection per device (`deviceId → connection`), plus an Agent communication mechanism (pairing, device credential, heartbeat, reconnect). Single-device mode stays available and unchanged.
+
+### Open validation V1: can Guacamole be reused over a self-built reverse connection?
+Not yet verified; do not assume. `guacd` is a *client* that opens a TCP connection to the target, so an Agent that dials out does not fit it directly. Candidates to test in a throwaway spike (no production host, no Tunnel change):
+
+| Option | Idea | Concern |
+| --- | --- | --- |
+| V1-a Native agent path | Agent dials in over `wss` and speaks doc 19 (H.264, input) to the validating relay; Guacamole is not used for these devices | Already built for macOS (ADR-015); new capture/input code for Windows and Linux; no RDP/VNC reuse |
+| V1-b Reverse bridge into guacd | Gateway turns each Agent `wss` stream into a one-shot loopback TCP endpoint that `guacd` connects to (thin VNC/RDP agent behind it) | A raw TCP bridge must be bound to one device, loopback only, random port, single use, short lifetime, never user-addressable; otherwise it violates the "no raw arbitrary-target proxy" invariant |
+| V1-c Guacamole VNC reverse-connect | Guacamole's VNC support has a listen/reverse-connect mode (to be confirmed against the 1.6 documentation) where the target connects to `guacd` | Still raw TCP into `guacd`; needs an Agent-side tunnel and a listener bound per session |
+
+Pass criteria for any option: correct device selection under concurrent sessions, no cross-device leakage, per-session credential, closes on revoke, no new public port, keyboard/clipboard behaviour measured on a real host, and `AGENTS.md` invariants intact. Recommendation until the spike says otherwise: V1-a as the primary path (it matches the existing relay and needs no raw bridge), with V1-b only if RDP/VNC reuse is needed for Windows or Linux.
+
 ## Technical modules
 Logical modules, not necessarily separate processes. "Starting point" is the expected reuse and must be confirmed by the M0 source read; it is not verified here.
 
