@@ -71,6 +71,33 @@ agent   ──wss /agent/*──▶ same hostname ──(service token or gatewa
 - The `/agent/*` path cannot use interactive OTP. Options: an Access Service Token, or a path-level bypass **only if** the gateway itself verifies a per-device signature. Choice is an open decision (D3).
 - Free-plan limits (Access seat cap, WebSocket idle timeout, terms for sustained streaming traffic) must be checked against current Cloudflare documentation before any deployment. They are not verified here.
 
+## Technical modules
+Logical modules, not necessarily separate processes. "Starting point" is the expected reuse and must be confirmed by the M0 source read; it is not verified here.
+
+| Module | Responsibility | Starting point |
+| --- | --- | --- |
+| RDG Portal | Browser UI: dashboard, Add Device, Connect, viewer | Existing PWA |
+| RDG Central Server | Management API, sessions, device lifecycle | Existing Java gateway |
+| RDG Agent | Controlled-side program (capture, input, heartbeat, autostart, permissions) | `agent/macos`, new Windows and Linux agents |
+| RDG Relay | Validating forward of screen and input data between browser and the right Agent | Doc 19 relay, changed to use Agent-initiated connections |
+| RDG Protocol | Bidirectional messages, versioning, limits | Doc 19 v1, extended with pairing, heartbeat and device-auth messages |
+| RDG Registry | Device records and status | New (database) |
+| RDG Pairing | One-time code issue and redemption | New |
+| RDG Security | Access JWT verification, per-user authorization, device credentials, revocation, audit | Existing gateway checks, extended |
+| RDG Installer | Install, autostart, uninstall per OS; signed packages | New |
+| RDG Diagnostics | Network and device fault diagnosis with fixed, non-sensitive codes | Existing `/api/diagnostics`, extended |
+
+Dependency direction: Portal → Central Server → (Security, Registry, Pairing) and Central Server → Relay → Protocol ← Agent. The Agent depends only on Protocol and its own OS APIs; the Portal never talks to an Agent directly.
+
+## Device credential (no OTP on the Agent)
+The Agent never asks a person to redo Email OTP at boot. After pairing it holds an independent **device credential**:
+- A key pair generated on the device; the private key stays there (OS key store where available, else a 0600 file) and is never sent anywhere.
+- Every connection and heartbeat is authenticated by a signature over a server-issued nonce; the registry holds only the public key.
+- The credential identifies the **device**, never a person. A user's rights to use that device are still checked from the Access JWT in the browser session.
+- Scope is narrow: it can open the Agent channel for its own Device ID and nothing else (no registry reads, no other device).
+- Lifecycle: revoke from the dashboard (immediate disconnect and refusal), re-pair after wipe or reinstall, optional rotation with overlap, expiry only if the owner chooses one. A cloned credential is a known risk; mitigations (OS key store binding, concurrent-connection detection) are listed as M5 work.
+- Never logged and never placed in URLs.
+
 ## RDG Agent (the only software on a controlled computer)
 - One lightweight program per OS, named **RDG Agent**: macOS (extends the existing `agent/macos`), Windows and Linux.
 - Background responsibilities (owner list, 2026-12-02):
