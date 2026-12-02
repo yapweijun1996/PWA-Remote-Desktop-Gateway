@@ -153,6 +153,21 @@ The Agent never asks a person to redo Email OTP at boot. After pairing it holds 
 
 Any gate that needs hardware or accounts we do not have is reported as BLOCKED, never as complete.
 
+## Owner decisions recorded 2026-12-02
+| Item | Decision | Effect |
+| --- | --- | --- |
+| Native agent path | Allowed for macOS, Windows and Linux (native-first); Guacamole stays for the existing single-device mode | Answers V1: option V1-a is the primary path; V1-b/V1-c are fallback only. `AGENTS.md` still says "reuse Guacamole"; update it when M0 starts |
+| D2 Registry | SQLite database (the gateway already depends on `sqlite-jdbc`) | Pairing and revoke are dynamic; the metadata backup script must cover it |
+| Central gateway host | The existing Mac mini | M1 real-device test runs there; the gateway and one controlled Mac share a host, so a second device on another network is still needed for RDG-MD-007 |
+| V1 spike environment | Node protocol prototype first (routing, device signature, revoke, concurrency) | It cannot prove the Java relay works; a Java change is a later step |
+
+## Status at end of 2026-12-02
+- Documentation only. No code, tests, host, Tunnel or Access policy changed.
+- V1 spike: **NOT RUN** (planned as a Node prototype; the Java relay source was read: `AgentRelay` is currently a WebSocket *client* that dials one fixed agent with a static token, so reverse connection means replacing that upstream with an Agent-initiated session keyed by Device ID).
+- Cloudflare Free plan limits and terms: **NOT RUN** (unverified).
+- Still open: D3 (`/agent/*` authentication), D4 (concurrent controllers), D5 (installer signing), D6 (company devices), D7 (recommended: outbound `wss`, no per-device `cloudflared`).
+- Next step: M0 (registry schema, pairing API, device authentication, negative security tests), starting with the V1 Node prototype.
+
 ## Open decisions for the owner
 - **D1** Agent shape: thin (reverse an existing VNC/RDP service into Guacamole) or native capture agent (extends `agent/macos`). Recommendation: native for macOS (exists), decide per OS afterwards.
 - **D2** Registry storage: config file (simple, restart to change) or encrypted database (needed for self-service pairing). Pairing implies a database.
