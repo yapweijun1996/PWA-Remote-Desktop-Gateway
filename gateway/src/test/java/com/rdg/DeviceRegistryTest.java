@@ -117,4 +117,9 @@ class DeviceRegistryTest {
         registry=new DeviceRegistry(dir.resolve("reg"),clock);
         assertTrue(registry.mayUse("o",id));
     }
+    @Test void refusedAttemptsFromManySourcesDoNotGrowTheLimitTableWithoutBound() throws Exception {
+        // Almost all of these are refused by the global limit; a refused call must not leave a permanent entry behind.
+        for(int n=0;n<DeviceRegistry.MAX_SOURCES*3;n++)try{registry.redeem("AAAAAAAAAA","x","src-"+n);}catch(Failure expected){}
+        assertTrue(registry.trackedSources()<=DeviceRegistry.MAX_SOURCES+2,"tracked "+registry.trackedSources());
+    }
 }

@@ -160,14 +160,19 @@ final class Dialer {
             let send = SessionLink.senders(connection)
             let started = Session(link: SessionLink(sendText: send.text, sendBinary: send.binary, close: {}), queue: queue, token: nil,
                                   settings: settings) { [weak self] ended in
-                if self?.session === ended { self?.session = nil }
+                // The session ended on this side (capture stopped, a failure, a timeout) while the gateway still holds it. Drop
+                // the link so the gateway frees the device and tells the browser, exactly as a listening agent closes its socket.
+                guard let self, self.session === ended else { return }
+                self.session = nil
+                self.lost("SESSION_ENDED")
             }
             session = started
             started.start()
             started.handle(message)
         case "end":
             // Release every key and stop capture first, then confirm; the gateway discards anything sent in between.
-            session?.end("ENDED_BY_GATEWAY"); session = nil
+            let ending = session; session = nil   // cleared first: this end is the gateway's, not a local one
+            ending?.end("ENDED_BY_GATEWAY")
             send(["t": "ended"])
         default:
             session?.handle(message)   // input with no session is ignored, never queued
@@ -184,7 +189,8 @@ final class Dialer {
     private func lost(_ reason: String) {
         generation += 1
         heartbeat?.cancel(); heartbeat = nil
-        session?.end(reason); session = nil
+        let ending = session; session = nil
+        ending?.end(reason)
         connection?.stateUpdateHandler = nil
         connection?.cancel(); connection = nil
         verified = false

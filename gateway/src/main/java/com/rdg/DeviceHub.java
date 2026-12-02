@@ -23,6 +23,7 @@ final class DeviceHub {
         default void revoked(){closed();}}
     static final Duration HANDSHAKE_TIMEOUT=Duration.ofSeconds(5), HEARTBEAT_STALE=Duration.ofSeconds(30), ENDING_TIMEOUT=Duration.ofSeconds(5);
     static final String PROTOCOL="rdg-device.v1";
+    static final int MAX_PENDING=16;
     private static final SecureRandom RANDOM=new SecureRandom();
     private final DeviceRegistry registry;
     private final Clock clock;
@@ -64,7 +65,8 @@ final class DeviceHub {
         void onMessage(String text) {
             Sink forward=null;
             synchronized(DeviceHub.this) {
-                if(text==null||text.length()>(state.equals("SESSION")||state.equals("ENDING")?AgentPolicy.MAX_TEXT:4096)){drop();}
+                if(state.equals("CLOSED")){/* already dropped: nothing more is read from it */}
+                else if(text==null||text.length()>(state.equals("SESSION")||state.equals("ENDING")?AgentPolicy.MAX_TEXT:4096)){drop();}
                 else if(state.equals("SESSION")&&!isControl(text))forward=sink;
                 else if(state.equals("ENDING")&&!isControl(text)){/* late traffic of the finished session: discarded */}
                 else control(text);
@@ -118,7 +120,14 @@ final class DeviceHub {
         for(Sink s:sinks)try{s.closed();}catch(Exception ignored){}
     }
 
-    Connection open(Channel channel){synchronized(this){var c=new Connection(channel);pending.add(c);return c;}}
+    /** Unverified connections are capped so strangers cannot hold every connection slot of the gateway; over the cap a new one is closed at once. */
+    Connection open(Channel channel) {
+        synchronized(this) {
+            var c=new Connection(channel);
+            if(pending.size()>=MAX_PENDING)c.drop();else pending.add(c);
+            return c;
+        }
+    }
 
     /** Closes connections that did not finish the handshake, or did not confirm the end of a session, in time. Call periodically. */
     void sweep() {

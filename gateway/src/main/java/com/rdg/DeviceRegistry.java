@@ -21,7 +21,8 @@ final class DeviceRegistry implements AutoCloseable {
     record DeviceInfo(String id, String label, String targetOs, Instant createdAt) {}
 
     static final Duration PAIRING_TTL=Duration.ofMinutes(10);
-    static final int MAX_ACTIVE_CODES=5, MAX_DEVICES=32, MAX_ATTEMPTS=5, MAX_GLOBAL_ATTEMPTS=30;
+    static final int MAX_ACTIVE_CODES=5, MAX_DEVICES=32, MAX_ATTEMPTS=5, MAX_GLOBAL_ATTEMPTS=30, MAX_SOURCES=1024;
+    int trackedSources(){return attempts.size();}
     private static final String GLOBAL="\u0000global";
     static final Duration ATTEMPT_WINDOW=Duration.ofMinutes(10);
     private static final String ALPHABET="ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -81,10 +82,11 @@ final class DeviceRegistry implements AutoCloseable {
     synchronized String redeem(String code,String publicKeyB64,String source) {
         Instant now=clock.instant();
         // Per-source limit plus a global cap: the source may come from a forwarded header, so it must not be the only defence.
+        // Bound the table before anything is added: refused calls also create an entry, so this must not sit behind the limit check.
+        if(attempts.size()>MAX_SOURCES){for(String key:List.copyOf(attempts.keySet()))window(key,now);attempts.values().removeIf(ArrayDeque::isEmpty);}
         var global=window(GLOBAL,now);var window=window(source==null||source.isBlank()?"unknown":source,now);
         if(window.size()>=MAX_ATTEMPTS||global.size()>=MAX_GLOBAL_ATTEMPTS)throw new Failure(429,"PAIRING_RATE_LIMITED");
         window.addLast(now);global.addLast(now);
-        if(attempts.size()>1024)attempts.values().removeIf(ArrayDeque::isEmpty);
         byte[] key=validPublicKey(publicKeyB64);
         if(code==null||!code.matches("[A-Z2-9]{10}"))throw new Failure(403,"PAIRING_INVALID");
         try {

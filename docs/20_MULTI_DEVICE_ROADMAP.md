@@ -247,3 +247,16 @@ Owner decisions: **D3 = option 1** (path bypass for `/agent/*`, gateway verifies
 - Owner decision: one agent only. The listener agent process was stopped and `RDG_AGENT_ENABLED=false` set in the private env file (the overlay, token file and `.tools/agent` bundle are kept). Live evidence: diagnostics `backends: ["vnc"]`, nothing listens on 5960, a local-device `backend: agent` intent → 503 `AGENT_DISABLED`, the registered device still connects. Rollback: restore `~/rdg-mac-mini/rdg.env.bak-retire-1796206056`, recreate the gateway and start `.tools/agent/RDGAgent.app`.
 - The one-off "Unknown" card after a session end was not reproduced in an instrumented repeat (every poll returned `ONLINE`); a single failed poll shows Unknown by design. No code change.
 - NOT VERIFIED: an actual reboot (autostart after login, external volume mounted in time), behaviour at the login window before the user logs in.
+
+## Update 2026-12-02 — pre-merge code review of M0–M2
+
+Review of the whole branch before merging to `main`. Four findings were fixed; none changes the protocol or the stored data.
+
+- **Overlapping writes to a device.** The WebSocket container refuses a second asynchronous send while one is in flight. A burst (input, then the hub's `end`) could therefore fail and drop a healthy device until it redialled. `SerialSender` now writes one message at a time, in order, with a bounded wait list (32) that is discarded on close and never replayed; a device that cannot keep up is closed. This is the most likely cause of the brief `UNKNOWN` seen once after a session ended, but that link is NOT VERIFIED (the symptom was never reproduced).
+- **Pairing limit table.** Refused redeem calls left an entry per source that was only pruned behind the limit check, so the table could grow without bound while the global limit was refusing. It is now bounded before anything is added.
+- **Unverified device connections** are capped at 16; over the cap a new one is closed at once, so strangers on the identity-free `/agent/connect` route cannot hold every connection slot.
+- **Agent: a session that ends on the device** (capture stopped, a failure, a timeout) left the gateway holding the device as busy with a frozen picture. The dial-out agent now drops its link in that case, as the listening agent always did, and redials.
+
+Evidence: gateway tests 188 run / 0 failed / 1 skipped, web unit tests 276 passed, browser suites 26 + 13 + 8 passed, agent sources compile. NOT VERIFIED live: the running gateway image and the installed agent on the Mac mini are still the builds from before this review. Rebuilding the agent changes its signature and can make macOS ask for Screen Recording and Accessibility again.
+
+Noted, not changed: an attacker can use up the global pairing limit (30 attempts per 10 minutes) and block pairing for that window. The 10-character code already makes guessing impractical, so the global limit mostly trades availability for little; it stays as the owner approved it.

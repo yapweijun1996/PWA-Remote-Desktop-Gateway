@@ -143,4 +143,12 @@ class DeviceHubTest {
         registry.revoke("owner",d.id());   // revoked in the registry only, the hub was not told
         c.onMessage("{\"t\":\"heartbeat\"}");assertTrue(peer.closed);assertEquals("UNKNOWN",hub.status(d.id()));
     }
+    @Test void unverifiedConnectionsAreCappedAndTheCapFreesAgain() throws Exception {
+        var held=new ArrayList<Peer>();
+        for(int n=0;n<DeviceHub.MAX_PENDING;n++){var p=new Peer();held.add(p);hub.open(p);assertFalse(p.closed);}
+        var extra=new Peer();var refused=hub.open(extra);assertTrue(extra.closed,"over the cap a stranger is closed at once");
+        refused.onMessage("{\"t\":\"hello\",\"deviceId\":\"dev_000000000000000000000000\"}");assertTrue(extra.received.isEmpty());
+        clock.advance(DeviceHub.HANDSHAKE_TIMEOUT.toSeconds()+1);hub.sweep();assertTrue(held.stream().allMatch(p->p.closed));
+        var d=pair("o","Mac");var peer=new Peer();connect(d,peer);assertEquals("ONLINE",hub.status(d.id()));
+    }
 }
