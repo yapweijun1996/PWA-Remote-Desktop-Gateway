@@ -287,3 +287,7 @@ Evidence, through the public origin from a signed-in browser:
 Input still in flight when a session is ended is dropped, not delivered late: in the immediate-end run the cursor stopped at the 7th of 60 moves. That is the intended rule (no queued or replayed input).
 
 NOT VERIFIED: keyboard input effect, clipboard over dial-out, a real reboot, Safari and iOS, the pending-connection cap and the attempt-table bound against the live gateway (unit tests only).
+
+## Update 2026-12-02: legacy credential files removed
+
+Owner-approved cleanup after the listener agent was retired. The deployment no longer mounts the listener agent token (`compose.agent.yaml` and `RDG_AGENT_*` removed from the Mac mini's deploy command and env; env backup `rdg.env.bak-notoken-1796207694`), the gateway was recreated once (healthy, device ONLINE again), and then `agent.token` and the revoked identity file `device.revoked-*.json` were deleted. Only the live `device.json` remains. Rollback of the deployment change is the env backup plus the previous compose command; the deleted token cannot be restored, and re-enabling the listener mode would need a new token (`--init-token`).
