@@ -68,6 +68,8 @@ class DeviceSessionGatewayTest {
             socket.sendText("{\"t\":\"hello\",\"deviceId\":\""+id+"\"}",true).get(2,TimeUnit.SECONDS);until(()->ready.get()||closed.get());return this;
         }
         @Override public void onOpen(WebSocket ws){ws.request(1);}
+        final AtomicInteger pongs=new AtomicInteger();
+        @Override public CompletionStage<?> onPong(WebSocket ws,ByteBuffer data){pongs.incrementAndGet();ws.request(1);return null;}
         @Override public CompletionStage<?> onText(WebSocket ws,CharSequence data,boolean last) {
             partial.append(data);ws.request(1);if(!last)return null;
             String text=partial.toString();partial.setLength(0);
@@ -130,6 +132,9 @@ class DeviceSessionGatewayTest {
         until(()->device.received.contains("{\"t\":\"k\",\"s\":99,\"d\":true}"));
         assertEquals(409,intentFor(device.id,"agent").statusCode(),"one controller per device");
         assertEquals(204,call("DELETE","/api/desktop-session",null).statusCode());
+        var named=new HashSet<String>();
+        for(JsonNode row:Config.JSON.readTree(call("GET","/api/history",null).body()))if(device.id.equals(row.path("deviceId").asText()))named.add(row.path("event").asText());
+        assertTrue(named.containsAll(List.of("OPEN","CONNECT")),"the controlled device is on record: "+named);
         until(()->browser.closed.get()&&device.ends.get()==1);
         assertFalse(device.closed.get(),"the device stays connected after a session");assertEquals("ONLINE",status(device.id));
         // A second session on the same connection works and gets nothing from the first.
@@ -137,6 +142,16 @@ class DeviceSessionGatewayTest {
         var again=intentFor(device.id,"agent");assertEquals(201,again.statusCode(),again.body());
         var second=browse(Config.JSON.readTree(again.body()).path("intentId").asText());
         until(()->second.has("ready"));assertEquals(2,device.sessions.get());
+    }
+
+    /** The dial-out agent's liveness deadline (agent/macos) relies on this: the gateway sends nothing of its own while idle. */
+    @Test void deviceSocketAnswersPingsWhileIdleAndInASession() throws Exception {
+        var device=new Device().pair().connect();
+        device.socket.sendPing(ByteBuffer.wrap(new byte[]{1})).get(2,TimeUnit.SECONDS);until(()->device.pongs.get()==1);
+        var browser=browse(Config.JSON.readTree(intentFor(device.id,"agent").body()).path("intentId").asText());
+        until(()->browser.has("ready"));
+        device.socket.sendPing(ByteBuffer.wrap(new byte[]{2})).get(2,TimeUnit.SECONDS);until(()->device.pongs.get()==2);
+        assertFalse(device.closed.get());
     }
 
     @Test void pairingEndpointRefusesBrowsersBadBodiesAndBruteForce() throws Exception {
@@ -205,5 +220,20 @@ class DeviceSessionGatewayTest {
         device.closed.set(false);device.ready.set(false);device.received.clear();device.connect();assertTrue(device.ready.get());
         Thread.sleep(200);assertTrue(device.received.isEmpty(),"no input or session is replayed to the reconnected device");
         assertEquals("ONLINE",status(device.id));
+    }
+    @Test void pairingRevokeAndRefusalsAreAuditedWithoutCodesOrKeys() throws Exception {
+        var minted=Config.JSON.readTree(call("POST","/api/registry/pairing-codes","{\"label\":\"Fixture device\",\"targetOs\":\"macos\"}").body()).path("code").asText();
+        var device=new Device();
+        String body="{\"code\":\""+minted+"\",\"publicKey\":\""+device.publicKey()+"\"}";
+        String id=Config.JSON.readTree(agentPost("/agent/pair",body).body()).path("deviceId").asText();
+        assertEquals(403,agentPost("/agent/pair",body).statusCode());
+        assertEquals(404,call("DELETE","/api/registry/devices/dev_"+"0".repeat(24),null).statusCode());
+        assertEquals(200,call("DELETE","/api/registry/devices/"+id,null).statusCode());
+        assertEquals(401,request("GET","/api/devices",null,"forged",cookie,null,null).statusCode());
+        String history=call("GET","/api/history",null).body();var rows=new ArrayList<String>();
+        for(JsonNode row:Config.JSON.readTree(history))rows.add(row.path("event").asText()+" "+row.path("reason").asText()+" "+row.path("deviceId").asText("-"));
+        for(String expected:List.of("PAIR_CODE ISSUED -","PAIR PAIRED "+id,"REVOKE DEVICE_REVOKED "+id,"DENY PAIRING_INVALID -","DENY DEVICE_NOT_FOUND -","DENY AUTH_REQUIRED -"))
+            assertTrue(rows.contains(expected),expected+" in "+rows);
+        for(String secret:List.of(minted,device.publicKey(),token,csrf,cookie.substring(cookie.indexOf('=')+1)))assertFalse(history.contains(secret));
     }
 }

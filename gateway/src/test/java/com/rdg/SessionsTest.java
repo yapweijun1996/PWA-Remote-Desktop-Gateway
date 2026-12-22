@@ -158,4 +158,14 @@ class SessionsTest {
     @Test void metadataContainsNoSessionOrPayload() {
         s.begin(app,intent("control").id).end("USER_ENDED");String output=audit.history(app.ref).toString();assertFalse(output.contains(cookie));assertFalse(output.contains(app.csrf));assertFalse(output.contains("fixture-only-password"));assertFalse(output.contains("owner"));
     }
+    @Test void sessionRecordsNameTheControlledDesktop() {
+        s.begin(app,intent("control").id).end("USER_ENDED");
+        var rows=audit.history(app.ref);
+        for(String event:List.of("OPEN","END"))assertEquals("fixture-mac",rows.stream().filter(r->r.get("event").equals(event)).findFirst().orElseThrow().get("deviceId"));
+    }
+    @Test void aDesktopThatCannotBeRecordedIsNotOpened() throws Exception {
+        var pending=intent("control");audit.close();
+        failure(503,"AUDIT_UNAVAILABLE",()->s.begin(app,pending.id));
+        assertEquals(false,s.status(app).get("activeDesktop"));assertFalse(pending.consumed);
+    }
 }

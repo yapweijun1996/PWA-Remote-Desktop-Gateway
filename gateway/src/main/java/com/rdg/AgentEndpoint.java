@@ -30,8 +30,9 @@ public final class AgentEndpoint extends Endpoint {
             desktop.checkActive();
             desktop.attachUpstream(relay);
             ws.addMessageHandler(String.class,this::onMessage);   // before `ready`: the browser may answer immediately
+            // Recorded before `ready`, so nothing slow sits between it and start(): a revoke in that gap loses its reason code.
+            sessions.audit.record(desktop.app.ref,"CONNECT","AUTHORIZED",desktop.auditDevice());
             relay.sendBrowserText(ready);
-            sessions.audit.record(desktop.app.ref,"CONNECT","AUTHORIZED");
             relay.start(desktop.displayQuality);
         }catch(Failure f){fail(f.code);}
         catch(Exception e){fail("TARGET_UNAVAILABLE");}

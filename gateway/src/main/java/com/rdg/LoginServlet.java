@@ -61,6 +61,9 @@ final class LoginServlet extends HttpServlet {
                 String cookie=TrustedDeviceCookies.read(request,NONCE_COOKIE);
                 if(cookie==null||!nonce.matches("[A-Za-z0-9_-]{43}")||!MessageDigest.isEqual(cookie.getBytes(StandardCharsets.US_ASCII),nonce.getBytes(StandardCharsets.US_ASCII))||!consume(nonce))throw new Failure(403,"CSRF_INVALID");
                 var issued=trusted.issue(identity);
+                // A browser that cannot be recorded is not trusted.
+                try{sessions.audit.record(sessions.userRef(identity.subject()),"ENROLL","BROWSER_TRUSTED",issued.id());}
+                catch(RuntimeException unrecorded){trusted.revokeToken(issued.token());throw new Failure(503,"AUDIT_UNAVAILABLE");}
                 sessions.revokeCookie(priorAppCookie,identity.subject(),"DEVICE_ENROLLED");
                 response.addHeader("Set-Cookie","__Host-rdg=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0");
                 TrustedDeviceCookies.issue(response,issued,clock);
@@ -71,6 +74,7 @@ final class LoginServlet extends HttpServlet {
         catch(Exception ignored){error(request,response,new Failure(400,"INVALID_REQUEST"));}
     }
     private void error(HttpServletRequest request,HttpServletResponse response,Failure failure)throws IOException {
+        sessions.audit.refused("anonymous",failure);
         if(!request.getMethod().equals("GET")){GatewayFilter.error(response,failure);return;}
         if(response.isCommitted())return;
         response.setStatus(failure.status);response.setContentType("text/html; charset=UTF-8");

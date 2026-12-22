@@ -71,7 +71,8 @@ struct DeviceIdentity {
 }
 
 /// Dial-out transport: one long-lived WebSocket to the gateway. The device proves its key, sends heartbeats, and serves one
-/// controller session at a time on the same socket. Reconnects with backoff; nothing received earlier is ever replayed.
+/// controller session at a time on the same socket. A link that stops answering is dropped after a bounded time (Liveness).
+/// Reconnects with backoff; nothing received earlier is ever replayed.
 final class Dialer {
     private let identity: DeviceIdentity
     private let settings: StreamSettings
@@ -80,10 +81,16 @@ final class Dialer {
     private var session: Session?
     private var verified = false
     private var heartbeat: DispatchSourceTimer?
+    private let livenessTemplate: Liveness
+    private var liveness: Liveness
+    private var livenessTimer: DispatchSourceTimer?
+    private var pings: UInt32 = 0
     private var attempt = 0
     private var generation = 0
 
-    init(identity: DeviceIdentity, settings: StreamSettings) { self.identity = identity; self.settings = settings }
+    init(identity: DeviceIdentity, settings: StreamSettings, liveness: Liveness = Liveness()) {
+        self.identity = identity; self.settings = settings; livenessTemplate = liveness; self.liveness = liveness
+    }
 
     func start() { queue.async { self.connect() } }
 
@@ -127,6 +134,7 @@ final class Dialer {
             if error != nil { self.lost("TRANSPORT_FAILED"); return }
             let metadata = context?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata
             if metadata?.opcode == .close { self.lost("GATEWAY_CLOSED"); return }
+            self.liveness.received()
             if metadata?.opcode == .text, let data, let message = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                 self.handle(message)
             }
@@ -149,6 +157,7 @@ final class Dialer {
                 timer.schedule(deadline: .now() + 10, repeating: 10)
                 timer.setEventHandler { [weak self] in self?.send(["t": "heartbeat"]) }
                 timer.resume(); heartbeat = timer
+                startLiveness()
             default: lost("HANDSHAKE_FAILED")
             }
             return
@@ -179,6 +188,34 @@ final class Dialer {
         }
     }
 
+    private func startLiveness() {
+        liveness = livenessTemplate
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        let tick = min(1, liveness.interval / 2)
+        timer.schedule(deadline: .now(), repeating: tick)
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            switch self.liveness.tick(now: Double(DispatchTime.now().uptimeNanoseconds) / 1e9) {
+            case .wait: break
+            case .ping: self.ping()
+            case .dead: self.lost("LIVENESS_TIMEOUT")
+            }
+        }
+        timer.resume(); livenessTimer = timer
+    }
+
+    private func ping() {
+        guard let connection else { return }
+        let current = generation
+        let metadata = NWProtocolWebSocket.Metadata(opcode: .ping)
+        metadata.setPongHandler(queue) { [weak self] error in
+            if error == nil, let self, current == self.generation { self.liveness.received() }
+        }
+        pings &+= 1
+        let context = NWConnection.ContentContext(identifier: "ping", metadata: [metadata])
+        connection.send(content: withUnsafeBytes(of: pings.bigEndian) { Data($0) }, contentContext: context, isComplete: true, completion: .idempotent)
+    }
+
     private func send(_ json: [String: Any]) {
         guard let connection, let data = try? JSONSerialization.data(withJSONObject: json) else { return }
         let context = NWConnection.ContentContext(identifier: "text", metadata: [NWProtocolWebSocket.Metadata(opcode: .text)])
@@ -189,6 +226,7 @@ final class Dialer {
     private func lost(_ reason: String) {
         generation += 1
         heartbeat?.cancel(); heartbeat = nil
+        livenessTimer?.cancel(); livenessTimer = nil
         let ending = session; session = nil
         ending?.end(reason)
         connection?.stateUpdateHandler = nil

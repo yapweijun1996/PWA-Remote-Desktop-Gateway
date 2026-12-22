@@ -183,4 +183,16 @@ class TrustedGatewayIntegrationTest {
             var renewed=next.issue(new AccessVerifier.Identity("new-owner",time.instant().plusSeconds(3600)));assertEquals("new-owner",next.verify(renewed.token()).identity().subject());
         }
     }
+    @Test void browserEnrollmentAndRevocationAreAuditedWithoutBearers()throws Exception {
+        enroll();var owner=new AccessVerifier.Identity("fixture-owner",time.instant().plusSeconds(3600));var other=trusted.issue(owner);
+        assertEquals(200,api("DELETE","/api/trusted-devices/"+other.id(),null,cookies(),csrf,c.origin()).statusCode());
+        String history=api("GET","/api/history",null,cookies(),null,null).body();var rows=new ArrayList<String>();
+        for(var row:Config.JSON.readTree(history))rows.add(row.path("event").asText()+" "+row.path("reason").asText()+" "+row.path("deviceId").asText("-"));
+        String mine=trusted.verify(deviceCookie.substring(deviceCookie.indexOf('=')+1)).deviceId();
+        assertTrue(rows.contains("ENROLL BROWSER_TRUSTED "+mine),rows.toString());
+        assertTrue(rows.contains("REVOKE BROWSER_REVOKED "+other.id()),rows.toString());
+        for(String secret:List.of(deviceCookie.substring(deviceCookie.indexOf('=')+1),other.token(),csrf,appCookie.substring(appCookie.indexOf('=')+1)))assertFalse(history.contains(secret));
+        assertEquals(204,api("DELETE","/api/session",null,cookies(),csrf,c.origin()).statusCode());
+        assertEquals(1,runtime.audit.history(runtime.sessions.userRef("fixture-owner")).stream().filter(r->r.get("reason").equals("LOGOUT")&&r.get("event").equals("REVOKE")).count());
+    }
 }

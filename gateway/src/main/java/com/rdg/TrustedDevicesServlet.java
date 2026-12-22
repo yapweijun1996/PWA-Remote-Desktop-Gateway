@@ -22,12 +22,16 @@ final class TrustedDevicesServlet extends HttpServlet {
                 if(!id.matches("[A-Za-z0-9_-]{8,64}"))throw new Failure(404,"DEVICE_UNKNOWN");
                 String current=trusted.verify(token).deviceId();
                 if(!trusted.revoke(identity,id))throw new Failure(404,"DEVICE_UNKNOWN");
+                sessions.audit.note(app.ref,"REVOKE","BROWSER_REVOKED",id);
                 // Revocation also closes already-open transports, which no longer make HTTP requests.
                 sessions.revokeDevice(id,"DEVICE_REVOKED");
                 if(current.equals(id))TrustedDeviceCookies.clear(response);
                 send(response,Map.of("revoked",true,"reauthenticate",current.equals(id)));
             }else {response.setStatus(404);}
-        }catch(Failure failure){GatewayFilter.error(response,failure);}
+        }catch(Failure failure){
+            var app=(Sessions.App)request.getAttribute("app");
+            sessions.audit.refused(app==null?"anonymous":app.ref,failure);GatewayFilter.error(response,failure);
+        }
         catch(Exception ignored){GatewayFilter.error(response,new Failure(503,"TRUSTED_DEVICE_STORE_UNAVAILABLE"));}
     }
 }

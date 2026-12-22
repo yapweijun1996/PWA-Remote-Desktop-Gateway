@@ -19,7 +19,7 @@ final class Sessions implements AutoCloseable {
         final long deadline;
         boolean clipboard;String trustedDeviceId;
         App(String token,AccessVerifier.Identity id) {
-            index=hash(token);subject=id.subject();csrf=random();ref=hash(config.nodeId()+":"+subject).substring(0,24);
+            index=hash(token);subject=id.subject();csrf=random();ref=userRef(subject);
             Instant now=clock.instant();expires=id.expiresAt().isBefore(now.plusSeconds(3600))?id.expiresAt():now.plusSeconds(3600);
             deadline=ticker.getAsLong()+Math.min(APP_NANOS,Duration.between(now,expires).toNanos());
         }
@@ -39,6 +39,8 @@ final class Sessions implements AutoCloseable {
         }
     }
     final class Desktop {
+        /** The controlled device as audit records name it. */
+        String auditDevice(){return Sessions.this.auditDevice(device);}
         final String intentId;
         final App app;
         final String mode;
@@ -88,7 +90,7 @@ final class Sessions implements AutoCloseable {
                 try {if(socket!=null && socket.isOpen())socket.close(new CloseReason(CloseReason.CloseCodes.NORMAL_CLOSURE,reason));}catch(Exception ignored){}
             }
             synchronized(Sessions.this){if(upstreamClosed)desktops.remove(intentId,this);else cleanupUncertain=true;}
-            try{audit.record(app.ref,"END",reason);}catch(Failure ignored){}
+            audit.note(app.ref,"END",reason,auditDevice());
         }
         synchronized boolean connected() {return (tunnel!=null||upstreamReady) && !ended.get();}
     }
@@ -104,6 +106,9 @@ final class Sessions implements AutoCloseable {
     private boolean cleanupUncertain;
     private final Map<String,ArrayDeque<Long>> limits=new HashMap<>();
     Sessions(Config c,Clock clock,LongSupplier ticker,Audit audit) {config=c;this.clock=clock;this.ticker=ticker;this.audit=audit;}
+    /** Opaque audit reference for a verified subject; the subject itself is never stored. */
+    String userRef(String subject){return hash(config.nodeId()+":"+subject).substring(0,24);}
+    private String auditDevice(String registered){return registered!=null?registered:config.deviceId();}
     void useTrustedStore(TrustedDeviceStore trusted){trustedStore=trusted;}
     private DeviceRegistry registry;
     static final int MAX_DEVICE_DESKTOPS=8;
@@ -218,6 +223,8 @@ final class Sessions implements AutoCloseable {
             if(local>=2 || desktops.values().stream().anyMatch(d->d.device==null&&i.mode.equals("control")&&d.mode.equals("control")))throw new Failure(409,"CONTROL_BUSY");
             if(i.backend.equals("agent")&&local>0)throw new Failure(409,"CONTROL_BUSY");
         }
+        // Written by the gateway core for every admitted session, so the controlled device is on record; no record, no desktop.
+        audit.record(app.ref,"OPEN","ADMITTED",auditDevice(i.device));
         i.consumed=true;Desktop desktop=new Desktop(i,app);desktops.put(id,desktop);return desktop;
     }
     /** The caller must be the subject GatewayFilter authenticated for this very upgrade; the intent ID alone is not enough. */
