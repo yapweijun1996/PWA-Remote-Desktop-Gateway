@@ -39,6 +39,8 @@ final class Sessions implements AutoCloseable {
         }
     }
     final class Desktop {
+        /** The controlled device as audit records name it. */
+        String auditDevice(){return Sessions.this.auditDevice(device);}
         final String intentId;
         final App app;
         final String mode;
@@ -88,7 +90,7 @@ final class Sessions implements AutoCloseable {
                 try {if(socket!=null && socket.isOpen())socket.close(new CloseReason(CloseReason.CloseCodes.NORMAL_CLOSURE,reason));}catch(Exception ignored){}
             }
             synchronized(Sessions.this){if(upstreamClosed)desktops.remove(intentId,this);else cleanupUncertain=true;}
-            audit.note(app.ref,"END",reason,auditDevice(device));
+            audit.note(app.ref,"END",reason,auditDevice());
         }
         synchronized boolean connected() {return (tunnel!=null||upstreamReady) && !ended.get();}
     }

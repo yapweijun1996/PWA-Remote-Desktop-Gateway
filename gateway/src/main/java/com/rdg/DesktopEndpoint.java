@@ -30,7 +30,7 @@ public final class DesktopEndpoint extends Endpoint {
             // The session must own the browser even if upstream negotiation fails or times out.
             desktop.attachBrowser(ws);desktop.checkActive();tunnel=connector.open(desktop);
             try{desktop.checkActive();desktop.attach(tunnel,ws);}catch(Exception e){tunnel.close();throw e;}
-            sessions.audit.record(desktop.app.ref,"CONNECT","AUTHORIZED");
+            sessions.audit.record(desktop.app.ref,"CONNECT","AUTHORIZED",desktop.auditDevice());
             ws.addMessageHandler(String.class,this::onMessage);
             // At most two readers exist: the session store reserves capacity before upgrading.
             Thread pump=new Thread(this::read,"rdg-display");pump.setDaemon(true);pump.start();

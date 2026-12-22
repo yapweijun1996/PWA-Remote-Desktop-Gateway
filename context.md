@@ -18,11 +18,14 @@ A browser (PWA) remote desktop for the owner's Macs: vanilla JavaScript client, 
 Open work and owner decisions: `task.md`.
 
 ## Known limits and open issues
-Three bugs found on 2026-12-22 (V key held after Command+V, long soft-keyboard commits ending the session, `BLOCKED` not covering registered devices) are fixed in source. The fixes are not deployed and were not tried in a real browser or on a real Mac.
+Fixes made on 2026-12-22 are in source only: none is deployed, and none was tried in a real browser, on a real Mac or against a real `guacd`. They cover keyboard input (stuck V, long commits), `BLOCKED` for registered devices, the VNC input lock, the Mac agent liveness deadline, audit events and the trusted-device check. The agent fix needs a rebuilt agent, which needs Screen Recording and Accessibility granted again.
 
 - Soft-keyboard input is limited to 250 characters per second; a longer commit is rejected whole (`SOFT_TEXT_MAX_PER_SECOND` in `web/src/input.mjs`).
 - Under `BLOCKED`, only desktop sessions are refused. Pairing, device dial-in and listing still work; whether they should is an owner decision.
-- From code reading, not tested: the VNC path uses one lock for display sending and input; trusted-browser mode does a SQLite write for every input message; the audit log has no pairing, revoke or denial events; the Mac agent has no inbound liveness deadline; a key repeat of a held Command+V is not intercepted.
+- The Mac agent drops a link whose ping goes unanswered for 15 s, including a very congested one.
+- A key repeat of a held Command+V is not intercepted (code reading, not tested).
+- Trusted-device store: a denied check rolls back the deletion of expired records, so turning the clock back could make one valid again.
+- `contracts/openapi.yaml` and `docs/04` do not describe the anonymous records or `deviceId` in `/api/history`; `docs/08` does.
 - `GatewayIntegrationTest.scopedForeignAppIsDeniedBeforeAndAfterConsumedIntentExpiry` failed once on 2026-12-22 and passed on rerun; cause unknown.
 
 ## Code map

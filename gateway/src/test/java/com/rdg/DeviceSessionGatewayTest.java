@@ -132,6 +132,9 @@ class DeviceSessionGatewayTest {
         until(()->device.received.contains("{\"t\":\"k\",\"s\":99,\"d\":true}"));
         assertEquals(409,intentFor(device.id,"agent").statusCode(),"one controller per device");
         assertEquals(204,call("DELETE","/api/desktop-session",null).statusCode());
+        var named=new HashSet<String>();
+        for(JsonNode row:Config.JSON.readTree(call("GET","/api/history",null).body()))if(device.id.equals(row.path("deviceId").asText()))named.add(row.path("event").asText());
+        assertTrue(named.containsAll(List.of("OPEN","CONNECT")),"the controlled device is on record: "+named);
         until(()->browser.closed.get()&&device.ends.get()==1);
         assertFalse(device.closed.get(),"the device stays connected after a session");assertEquals("ONLINE",status(device.id));
         // A second session on the same connection works and gets nothing from the first.
