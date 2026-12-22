@@ -97,6 +97,10 @@ record Config(String nodeId, String origin, String issuer, String audience, Stri
     /** The agent backend needs no VNC credential, but an owner-blocked desktop stays blocked for every backend. */
     void requireAgent() {
         if (!agentEnabled()) throw new Failure(503, "AGENT_DISABLED");
+        requireUnblocked();
+    }
+    /** The owner block alone, for registered devices: they need neither a VNC credential nor the single-node agent setting. */
+    void requireUnblocked() {
         if (desktopPolicy == DesktopPolicy.BLOCKED) throw new Failure(503, desktopBlockedReason());
     }
     void requireDesktop() {
