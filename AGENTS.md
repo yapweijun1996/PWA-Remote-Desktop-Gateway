@@ -24,5 +24,8 @@ This archive authorizes preparation of a local implementation. It does not autho
 ## Style and dependencies
 Use clear English identifiers, modular code, explicit types/JSDoc where helpful, tests at each boundary, no CDN scripts or trackers. Report progress to Wei Jun in Mandarin with brief English technical labels. JavaScript frontend is the default; do not introduce React/TypeScript/Tailwind without documenting a concrete need. Pin all production dependencies and record source/digest provenance.
 
+## Reply format
+Always end every reply to Wei Jun with four options labelled A, B, C and D, so one letter is enough to answer. Make them distinct, concrete next steps, put the recommended one first and mark it. If fewer than four real steps exist, one option may be to stop here; do not invent work to fill a slot. Listing an option is not approval: nothing runs until Wei Jun picks it, and the limits under Authority still apply.
+
 ## Completion
 Run reference tests, production unit/integration tests, real cross-platform acceptance and negative security tests. Record versions and exact artifacts. No main-branch pollution, no mass restarts, no false 100% completion. If permissions/hardware block an acceptance gate, deliver everything safely verifiable and label the remaining gate BLOCKED.
