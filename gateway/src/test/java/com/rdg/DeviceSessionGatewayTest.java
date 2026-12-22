@@ -68,6 +68,8 @@ class DeviceSessionGatewayTest {
             socket.sendText("{\"t\":\"hello\",\"deviceId\":\""+id+"\"}",true).get(2,TimeUnit.SECONDS);until(()->ready.get()||closed.get());return this;
         }
         @Override public void onOpen(WebSocket ws){ws.request(1);}
+        final AtomicInteger pongs=new AtomicInteger();
+        @Override public CompletionStage<?> onPong(WebSocket ws,ByteBuffer data){pongs.incrementAndGet();ws.request(1);return null;}
         @Override public CompletionStage<?> onText(WebSocket ws,CharSequence data,boolean last) {
             partial.append(data);ws.request(1);if(!last)return null;
             String text=partial.toString();partial.setLength(0);
@@ -137,6 +139,16 @@ class DeviceSessionGatewayTest {
         var again=intentFor(device.id,"agent");assertEquals(201,again.statusCode(),again.body());
         var second=browse(Config.JSON.readTree(again.body()).path("intentId").asText());
         until(()->second.has("ready"));assertEquals(2,device.sessions.get());
+    }
+
+    /** The dial-out agent's liveness deadline (agent/macos) relies on this: the gateway sends nothing of its own while idle. */
+    @Test void deviceSocketAnswersPingsWhileIdleAndInASession() throws Exception {
+        var device=new Device().pair().connect();
+        device.socket.sendPing(ByteBuffer.wrap(new byte[]{1})).get(2,TimeUnit.SECONDS);until(()->device.pongs.get()==1);
+        var browser=browse(Config.JSON.readTree(intentFor(device.id,"agent").body()).path("intentId").asText());
+        until(()->browser.has("ready"));
+        device.socket.sendPing(ByteBuffer.wrap(new byte[]{2})).get(2,TimeUnit.SECONDS);until(()->device.pongs.get()==2);
+        assertFalse(device.closed.get());
     }
 
     @Test void pairingEndpointRefusesBrowsersBadBodiesAndBruteForce() throws Exception {

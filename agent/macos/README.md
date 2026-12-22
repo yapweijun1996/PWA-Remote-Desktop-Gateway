@@ -56,6 +56,11 @@ Instead of listening on loopback, the agent can dial the gateway and serve sessi
   Handshake `hello{deviceId}` → `challenge{nonce}` → `proof{signature}` → `ready`, then a heartbeat every 10 s.
   A controller session starts with the gateway's `hello` (docs/19, no token) and ends with `end`; the agent releases all
   keys, stops capture and answers `ended`. Reconnect uses exponential backoff with jitter; nothing is replayed.
+- Liveness: the gateway sends nothing of its own while idle, so after `ready` the agent sends a WebSocket ping every 5 s.
+  If a ping and everything after it gets no answer (no pong, no message) for 15 s, the link is dropped: keys and buttons
+  are released, the session ends and the agent reconnects. A silent network drop is noticed within about 21 s. Servers
+  must answer pings by RFC 6455, so no gateway update is needed. A link so congested that a pong takes over 15 s is
+  dropped too. Test (loopback, stand-in session, no permissions): `node agent/macos/test/dialer-liveness.mjs`.
 - Only `https` gateways are accepted, except `http://127.0.0.1` for local tests.
 - Verified: loopback (`RealAgentDialTest` with `RDG_AGENT_BINARY`), and on one real Mac through the public origin: video,
   control granted, pointer input and revoke (docs/20, 2026-12-02 updates). Keyboard input effect and clipboard over
