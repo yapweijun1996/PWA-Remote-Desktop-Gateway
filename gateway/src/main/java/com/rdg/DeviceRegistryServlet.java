@@ -11,8 +11,8 @@ import java.util.*;
  * how `/agent/*` authenticates is owner decision D3.
  */
 final class DeviceRegistryServlet extends HttpServlet {
-    private final DeviceRegistry registry;private final DeviceHub hub;
-    DeviceRegistryServlet(DeviceRegistry registry,DeviceHub hub){this.registry=registry;this.hub=hub;}
+    private final DeviceRegistry registry;private final DeviceHub hub;private final Audit audit;
+    DeviceRegistryServlet(DeviceRegistry registry,DeviceHub hub,Audit audit){this.registry=registry;this.hub=hub;this.audit=audit;}
     private static void send(HttpServletResponse r,int code,Object value)throws IOException{r.setStatus(code);r.setContentType("application/json;charset=UTF-8");Config.JSON.writeValue(r.getOutputStream(),value);}
     @Override protected void service(HttpServletRequest request,HttpServletResponse response)throws IOException {
         try {
@@ -25,15 +25,17 @@ final class DeviceRegistryServlet extends HttpServlet {
             }else if(path.equals("/api/registry/pairing-codes")&&method.equals("POST")) {
                 JsonNode b=body(request);Config.fields(b,Set.of("label","targetOs"));
                 var pairing=registry.issue(subject,text(b,"label"),text(b,"targetOs"));
+                audit.record(ref(request),"PAIR_CODE","ISSUED");   // unrecorded means undisclosed
                 send(response,201,Map.of("code",pairing.code(),"expiresAt",pairing.expiresAt().toString()));
             }else if(path.startsWith("/api/registry/devices/")&&method.equals("DELETE")) {
                 String id=path.substring("/api/registry/devices/".length());
                 if(!id.matches("dev_[0-9a-f]{24}"))throw new Failure(404,"DEVICE_NOT_FOUND");
-                hub.revoke(subject,id);send(response,200,Map.of("revoked",true));
+                hub.revoke(subject,id);audit.note(ref(request),"REVOKE","DEVICE_REVOKED",id);send(response,200,Map.of("revoked",true));
             }else throw new Failure(404,"NOT_FOUND");
-        }catch(Failure f){GatewayFilter.error(response,f);}
+        }catch(Failure f){audit.refused(ref(request),f);GatewayFilter.error(response,f);}
         catch(Exception e){GatewayFilter.error(response,new Failure(500,"INTERNAL_ERROR"));}
     }
+    private static String ref(HttpServletRequest r){return ((Sessions.App)r.getAttribute("app")).ref;}
     private static String text(JsonNode n,String key){if(!n.path(key).isTextual()||n.path(key).textValue().length()>80)throw new Failure(400,"INVALID_REQUEST");return n.path(key).textValue();}
     private static JsonNode body(HttpServletRequest r)throws IOException {
         if(!GatewayFilter.json(r))throw new Failure(415,"INVALID_REQUEST");

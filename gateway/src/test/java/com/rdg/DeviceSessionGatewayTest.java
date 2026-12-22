@@ -206,4 +206,19 @@ class DeviceSessionGatewayTest {
         Thread.sleep(200);assertTrue(device.received.isEmpty(),"no input or session is replayed to the reconnected device");
         assertEquals("ONLINE",status(device.id));
     }
+    @Test void pairingRevokeAndRefusalsAreAuditedWithoutCodesOrKeys() throws Exception {
+        var minted=Config.JSON.readTree(call("POST","/api/registry/pairing-codes","{\"label\":\"Fixture device\",\"targetOs\":\"macos\"}").body()).path("code").asText();
+        var device=new Device();
+        String body="{\"code\":\""+minted+"\",\"publicKey\":\""+device.publicKey()+"\"}";
+        String id=Config.JSON.readTree(agentPost("/agent/pair",body).body()).path("deviceId").asText();
+        assertEquals(403,agentPost("/agent/pair",body).statusCode());
+        assertEquals(404,call("DELETE","/api/registry/devices/dev_"+"0".repeat(24),null).statusCode());
+        assertEquals(200,call("DELETE","/api/registry/devices/"+id,null).statusCode());
+        assertEquals(401,request("GET","/api/devices",null,"forged",cookie,null,null).statusCode());
+        String history=call("GET","/api/history",null).body();var rows=new ArrayList<String>();
+        for(JsonNode row:Config.JSON.readTree(history))rows.add(row.path("event").asText()+" "+row.path("reason").asText()+" "+row.path("deviceId").asText("-"));
+        for(String expected:List.of("PAIR_CODE ISSUED -","PAIR PAIRED "+id,"REVOKE DEVICE_REVOKED "+id,"DENY PAIRING_INVALID -","DENY DEVICE_NOT_FOUND -","DENY AUTH_REQUIRED -"))
+            assertTrue(rows.contains(expected),expected+" in "+rows);
+        for(String secret:List.of(minted,device.publicKey(),token,csrf,cookie.substring(cookie.indexOf('=')+1)))assertFalse(history.contains(secret));
+    }
 }

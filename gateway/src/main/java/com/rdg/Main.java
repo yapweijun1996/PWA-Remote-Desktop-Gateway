@@ -38,9 +38,9 @@ public final class Main {
                 context.addServletMappingDecoded("/api/trusted-devices","trusted-devices");context.addServletMappingDecoded("/api/trusted-devices/*","trusted-devices");
             }
             if(registry!=null) {
-                Tomcat.addServlet(context,"device-registry",new DeviceRegistryServlet(registry,hub));
+                Tomcat.addServlet(context,"device-registry",new DeviceRegistryServlet(registry,hub,audit));
                 context.addServletMappingDecoded("/api/registry/*","device-registry");
-                Tomcat.addServlet(context,"device-pair",new DevicePairServlet(registry));
+                Tomcat.addServlet(context,"device-pair",new DevicePairServlet(registry,audit));
                 context.addServletMappingDecoded("/agent/pair","device-pair");
             }
             Tomcat.addServlet(context,"static",new StaticServlet(c.webDir()));context.addServletMappingDecoded("/","static");

@@ -34,7 +34,7 @@ final class GatewayFilter implements Filter {
                     &&DeviceHub.PROTOCOL.equals(single(request,"Sec-WebSocket-Protocol"));
                 if(!pair&&!connect)throw new Failure(404,"NOT_FOUND");
                 chain.doFilter(req,res);
-            }catch(Failure f){error(response,f);}catch(Exception e){error(response,new Failure(500,"INTERNAL_ERROR"));}
+            }catch(Failure f){refuse(request,response,f);}catch(Exception e){error(response,new Failure(500,"INTERNAL_ERROR"));}
             return;
         }
         boolean protectedPath=path.startsWith("/api/")||path.startsWith("/ws/");
@@ -49,7 +49,7 @@ final class GatewayFilter implements Filter {
                     }
                     trusted.verify(TrustedDeviceCookies.read(request,TrustedDeviceCookies.NAME));
                 }catch(Failure failure){
-                    if(failure.status!=401){error(response,failure);return;}
+                    if(failure.status!=401){refuse(request,response,failure);return;}
                     response.setStatus(303);response.setHeader("Location","/login");return;
                 }
             }
@@ -91,7 +91,13 @@ final class GatewayFilter implements Filter {
                 }
             }
             chain.doFilter(req,res);
-        }catch(Failure f){error(response,f);}catch(Exception e){error(response,new Failure(500,"INTERNAL_ERROR"));}
+        }catch(Failure f){refuse(request,response,f);}catch(Exception e){error(response,new Failure(500,"INTERNAL_ERROR"));}
+    }
+    /** Records the refusal (rate limited, never throws) under the verified identity when there is one, then answers. */
+    private void refuse(HttpServletRequest request,HttpServletResponse response,Failure f) throws IOException {
+        var identity=(AccessVerifier.Identity)request.getAttribute("identity");
+        sessions.audit.refused(identity==null?"anonymous":sessions.userRef(identity.subject()),f);
+        error(response,f);
     }
     static String routedPath(HttpServletRequest r){String info=r.getPathInfo();return r.getServletPath()+(info==null?"":info);}
     static boolean json(HttpServletRequest r){String s=r.getContentType();return s!=null && s.matches("application/json(?:;\\s*charset=[Uu][Tt][Ff]-8)?");}

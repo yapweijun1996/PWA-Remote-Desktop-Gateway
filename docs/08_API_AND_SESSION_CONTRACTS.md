@@ -8,7 +8,7 @@
 - Connect intent: cryptographically random non-bearer ID, owner/app-session binding, node/target, requested mode/profile, created/expiry/consumed timestamps. TTL 30 seconds (design default), atomic consume. Intent is not a reusable Guacamole token.
 - Tunnel: app session, intent, upstream handle, mode, input-idle deadline, absolute deadline, state. In-memory is adequate for a one-process pilot; process restart terminates sessions. Multi-replica support is out of scope until atomic state and control-lease coordination exist.
 - Preferences: nonsecret keyboard profile and UI choices only. Store locally or in sanitized SQLite; never persist frame/clipboard/input buffers.
-- Audit: bounded metadata without keyboard/clipboard/token contents, with a configurable retention policy.
+- Audit: bounded metadata without keyboard/clipboard/token contents; see [Audit records](#audit-records).
 
 ## Bootstrap and auth
 `POST /api/session/bootstrap` requires a valid edge assertion and exact allowed Origin. It validates the owner identity, rotates/creates the host-only app session cookie and returns a CSRF token plus public identity/node projection. Do not reflect the raw assertion. Reusing a current session requires its identity to match; logout invalidates its handles. The initial bootstrap does not yet require an existing app CSRF token, so exact Origin, Host, content type and trusted JWT checks are mandatory.
@@ -35,6 +35,27 @@ Browser side (behind the normal filter: verified Access identity, app session, C
 Agent side (no Access identity; the filter allows exactly two routes, both without Origin, cookie or query):
 - `POST /agent/pair` with `{code, publicKey}` (Ed25519, Base64 X.509) returns `{deviceId}`. Every refusal is one fixed `PAIRING_INVALID`; attempts are limited to 5 per source and 30 globally per 10 minutes (`PAIRING_RATE_LIMITED`).
 - `GET /agent/connect`, WebSocket subprotocol `rdg-device.v1`: `hello` → `challenge` (nonce) → `proof` (signature) → `ready`, then a heartbeat every 10 s. An unfinished handshake is closed after 5 s; at most 16 unverified connections exist at once. The same docs/19 messages then flow for one session at a time.
+
+## Audit records
+Each record holds an audit ID, time, opaque user reference (or `anonymous`), node, event, coarse reason code and build. A device ID, where one applies, is kept in a side table and returned as `deviceId` by `GET /api/history`.
+
+| Event | Reason | Device ID |
+| --- | --- | --- |
+| `BOOTSTRAP` | `AUTHORIZED` | none |
+| `OPEN` (desktop admitted) | `ADMITTED` | controlled desktop |
+| `CONNECT` | `AUTHORIZED` | none; see the `OPEN` and `END` records |
+| `END` | close reason | controlled desktop |
+| `UPDATE` | `BOUNDARY_RESERVED` | none |
+| `PAIR_CODE` | `ISSUED` | none |
+| `PAIR` (anonymous) | `PAIRED` | new device |
+| `REVOKE` | `DEVICE_REVOKED`, `BROWSER_REVOKED`, `LOGOUT` | revoked device or trusted browser |
+| `ENROLL` | `BROWSER_TRUSTED` | trusted browser |
+| `DENY` | failure code | none |
+
+- `DENY` covers HTTP refusals with status 401, 403 or 429, plus `DEVICE_UNKNOWN`, `DEVICE_NOT_FOUND`, `DEVICE_LIMIT`, `INTENT_USED` and `INTENT_EXPIRED`. At most 10 per user reference and code are written in 10 minutes (all unverified callers share one reference); the rest are dropped and not counted.
+- Retention is 30 days, at most 1000 `DENY` records and 10000 others. History returns the newest 50 records of the caller and of `anonymous`, with at most the 10 newest anonymous refusals.
+- If a record cannot be written, no desktop is opened, no pairing code is disclosed and no browser is trusted. Revocation, pairing with an already spent code, session end and refusals proceed.
+- Not recorded: secrets, codes, tokens, cookies, keys, client addresses, device labels, input, clipboard or payloads; refusals inside an already upgraded WebSocket, including the device key handshake on `/agent/connect`.
 
 ## State transitions
 `IDLE → AUTH_CHECK → INTENT_READY → CONNECTING → ACTIVE_CONTROL | ACTIVE_VIEW → CLOSING → ENDED`.

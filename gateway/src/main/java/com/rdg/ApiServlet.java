@@ -21,7 +21,10 @@ final class ApiServlet extends HttpServlet {
                 send(res,200,Map.of("csrfToken",pair.getValue().csrf,"expiresAt",pair.getValue().expires.toString(),"nodeId",config.nodeId()));
             }else if(method.equals("GET")&&path.equals("/api/session"))send(res,200,sessions.status(app));
             else if(method.equals("DELETE")&&path.equals("/api/session")) {
-                if(trusted!=null){trusted.revokeToken(TrustedDeviceCookies.read(r,TrustedDeviceCookies.NAME));TrustedDeviceCookies.clear(res);}
+                if(trusted!=null){
+                    if(trusted.revokeToken(TrustedDeviceCookies.read(r,TrustedDeviceCookies.NAME)))sessions.audit.note(app.ref,"REVOKE","LOGOUT",app.trustedDeviceId);
+                    TrustedDeviceCookies.clear(res);
+                }
                 sessions.revoke(app,"LOGOUT");res.addHeader("Set-Cookie","__Host-rdg=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0");res.setStatus(204);
             }else if(method.equals("DELETE")&&path.equals("/api/desktop-session")) {
                 if(r.getContentLengthLong()>0 || r.getHeader("Transfer-Encoding")!=null) {
@@ -64,7 +67,10 @@ final class ApiServlet extends HttpServlet {
             }
             else if(method.equals("GET")&&path.equals("/api/history"))send(res,200,sessions.audit.history(app.ref));
             else throw new Failure(404,"NOT_FOUND");
-        }catch(Failure f){GatewayFilter.error(res,f);}catch(Exception e){GatewayFilter.error(res,new Failure(500,"INTERNAL_ERROR"));}
+        }catch(Failure f){
+            var caller=(Sessions.App)r.getAttribute("app");
+            sessions.audit.refused(caller==null?"anonymous":caller.ref,f);GatewayFilter.error(res,f);
+        }catch(Exception e){GatewayFilter.error(res,new Failure(500,"INTERNAL_ERROR"));}
     }
     private static String text(JsonNode n,String key){if(!n.path(key).isTextual()||n.path(key).textValue().length()>80)throw new Failure(400,"INVALID_REQUEST");return n.path(key).textValue();}
     private static JsonNode body(HttpServletRequest r) throws IOException {
