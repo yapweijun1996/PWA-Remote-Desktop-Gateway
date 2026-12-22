@@ -2,10 +2,10 @@
 
 版本：1.0 · 编制日期：2026-10-02 · Owner：Wei Jun
 
-当前实现状态：独立分支已加入 Java Gateway 和生产 PWA；请先读 `README.md`、`PROGRESS.md` 与 `qa/implementation/REPORT.md`。以下内容描述原始交接包；真实 Mac / 外网部署验收仍 BLOCKED。
+当前实现状态：`main` 已包含 Java Gateway、生产 PWA、macOS host agent 和可选的多设备（multi-device）模式；多设备模式已在一台 Mac 上线，并经公网入口检查过画面、指针输入和撤销（见 `docs/20_MULTI_DEVICE_ROADMAP.md`）。完整验收仍未完成：`qa/acceptance-matrix.csv` 没有任何 PASS 项；dial-out 链路上的键盘输入效果和剪贴板、Safari / iOS、第二网络、真实重启均 NOT VERIFIED。请先读 `README.md`、`context.md` 与 `task.md`。以下内容描述原始交接包（历史记录）。
 
-**这是完整开发规格、配置蓝图、界面原型和可运行的参考测试，不是已经完成或部署的远程控制软件。**
-不包含真实账号、OTP、Tunnel token、VNC password 或电脑截图。没有更改你的 Mac、Cloudflare、GitHub 或现有 MCP。
+**原始交接包是完整开发规格、配置蓝图、界面原型和可运行的参考测试，当时还不是已经完成或部署的远程控制软件。**
+原始交接包不包含真实账号、OTP、Tunnel token、VNC password 或电脑截图；编制时没有更改你的 Mac、Cloudflare、GitHub 或现有 MCP。
 
 ## 你要的体验
 
