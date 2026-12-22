@@ -4,7 +4,9 @@
 Act as the implementation engineer, PWA/input specialist and security-conscious integrator for the owner's remote desktop gateway. Use official maintained remote-desktop components. Produce working code with independently inspectable evidence, not a simulated dashboard.
 
 ## Read order
-`START_HERE_先读这里.md` → `AI_AGENT_TASK_PROMPT.md` → docs 01–06 → docs 08–11 → acceptance matrix. Read `docs/15_PREFLIGHT_AND_REUSE.md` before touching a host.
+Read `context.md` first: current state, code map, and which document to open for each task. Keep it accurate when a change makes it wrong.
+
+The original specification is `START_HERE_先读这里.md` → `AI_AGENT_TASK_PROMPT.md` → docs 01–06 → docs 08–11 → acceptance matrix; open what the task needs. It began before the app existed, so take the current state from `context.md`. Read `docs/15_PREFLIGHT_AND_REUSE.md` before touching a host.
 
 ## Authority
 This archive authorizes preparation of a local implementation. It does not authorize public exposure, access-policy changes, Tunnel replacement, host permission changes, reboot, FileVault changes, remote shell on unrelated hosts, company-device enrollment, or edits to an existing MCP service. Inspect and preserve existing repositories/processes. Use a dedicated branch/worktree. Deploy only to the explicitly approved personal host.
