@@ -184,4 +184,90 @@ class TrustedDeviceStoreTest {
         Files.createSymbolicLink(Path.of(database()+"-journal"),key);assertThrows(Exception.class,this::open);Files.delete(Path.of(database()+"-journal"));
         Files.write(key,new byte[31]);assertThrows(Exception.class,this::open);
     }
+    /** Verifies twice so that the second and later calls are answered from the verified snapshot. */
+    static void warm(TrustedDeviceStore store,String id){store.verifyDevice(id);assertEquals(id,store.verifyDevice(id).deviceId());}
+
+    @Test void cachedAuthoritySeesRevocationAndSignOutImmediately() throws Exception {
+        try(var store=open()) {
+            var one=store.issue(owner());var two=store.issue(owner());var three=store.issue(owner());
+            warm(store,one.id());warm(store,two.id());
+            assertTrue(store.revoke(owner(),one.id()));denied(()->store.verifyDevice(one.id()));
+            warm(store,two.id());assertTrue(store.revokeToken(two.token()));denied(()->store.verifyDevice(two.id()));
+            warm(store,three.id());
+        }
+    }
+    @Test void cachedAuthoritySeesRevocationByAnotherConnection() throws Exception {
+        try(var store=open();var other=open()) {
+            var issued=store.issue(owner());warm(store,issued.id());
+            assertTrue(other.revoke(owner(),issued.id()));denied(()->store.verifyDevice(issued.id()));
+        }
+    }
+    @Test void cachedAuthorityHonoursExactExpiryAndClockRollback() throws Exception {
+        try(var store=open()) {
+            var issued=store.issue(owner());warm(store,issued.id());
+            time.now=time.now.minusSeconds(1);denied(()->store.verifyDevice(issued.id()));time.advance(1);
+            time.advance(365*86400L-1);warm(store,issued.id());
+            time.advance(1);denied(()->store.verifyDevice(issued.id()));
+        }
+    }
+    @Test void cachedAuthorityFailsClosedOnMissingOrUnsafeFiles() throws Exception {
+        try(var store=open()) {
+            var issued=store.issue(owner());Runnable rejected=()->denied(()->store.verifyDevice(issued.id()));
+            for(Path path:List.of(database(),state,key,key.getParent())) {
+                warm(store,issued.id());var mode=Files.getPosixFilePermissions(path);
+                Files.setPosixFilePermissions(path,PosixFilePermissions.fromString("rwxr-xr-x"));rejected.run();
+                Files.setPosixFilePermissions(path,mode);
+            }
+            for(Path path:List.of(database(),state,key)) {
+                warm(store,issued.id());Path moved=root.resolve("moved");Files.move(path,moved);
+                rejected.run();Files.move(moved,path);
+            }
+            warm(store,issued.id());
+        }
+    }
+    @Test void cachedAuthorityFailsClosedOnReplacedKey() throws Exception {
+        try(var store=open()) {
+            var issued=store.issue(owner());warm(store,issued.id());
+            byte[] replacement=new byte[32];new SecureRandom().nextBytes(replacement);Files.write(key,replacement);
+            denied(()->store.verifyDevice(issued.id()));
+        }
+    }
+    @Test void cachedAuthorityFailsClosedOnReplacedDatabaseEvenWithIdenticalContent() throws Exception {
+        try(var store=open()) {
+            var issued=store.issue(owner());warm(store,issued.id());
+            Path copy=root.resolve("copy");Files.copy(database(),copy);privateFile(copy);
+            Files.move(copy,database(),StandardCopyOption.REPLACE_EXISTING);
+            denied(()->store.verifyDevice(issued.id()));
+            assertEquals(503,assertThrows(Failure.class,()->store.issue(owner())).status);
+        }
+    }
+    @Test void cachedAuthorityFailsClosedOnOverwrittenOrTruncatedDatabase() throws Exception {
+        try(var store=open()) {
+            var issued=store.issue(owner());warm(store,issued.id());byte[] original=Files.readAllBytes(database());
+            Files.writeString(database(),"not a SQLite database");denied(()->store.verifyDevice(issued.id()));
+            Files.write(database(),original);warm(store,issued.id());
+            Files.write(database(),new byte[0]);denied(()->store.verifyDevice(issued.id()));
+        }
+    }
+    @Test void cachedAuthorityDetectsRawByteTamperingThatKeepsSizeAndTimestamp() throws Exception {
+        try(var store=open()) {
+            var issued=store.issue(owner());String text;
+            try(var connection=DriverManager.getConnection("jdbc:sqlite:"+database());var statement=connection.createStatement();var rows=statement.executeQuery("SELECT identity_ciphertext FROM trusted_devices")) {
+                assertTrue(rows.next());text=rows.getString(1);
+            }
+            warm(store,issued.id());
+            byte[] bytes=Files.readAllBytes(database());int at=new String(bytes,StandardCharsets.ISO_8859_1).indexOf(text);assertTrue(at>0);
+            bytes[at]=(byte)(bytes[at]=='A'?'B':'A');var modified=Files.getLastModifiedTime(database());
+            // Written in place, without SQLite's change counter.
+            Files.write(database(),bytes);Files.setLastModifiedTime(database(),modified);
+            denied(()->store.verifyDevice(issued.id()));denied(()->store.verifyDevice(issued.id()));
+        }
+    }
+    @Test void cachedAuthorityIsNotUsedWhileAJournalExists() throws Exception {
+        try(var store=open()) {
+            var issued=store.issue(owner());warm(store,issued.id());
+            Path journal=Path.of(database()+"-journal");Files.createSymbolicLink(journal,key);
+            denied(()->store.verifyDevice(issued.id()));Files.delete(journal);warm(store,issued.id());
+        }
+    }
 }

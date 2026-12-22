@@ -24,6 +24,8 @@ final class TrustedDeviceStore implements AutoCloseable {
     record Verified(AccessVerifier.Identity identity, String deviceId) {}
     private record Device(String digest, String id, Instant createdAt, Instant expiresAt, String subject) {}
     private interface Operation<T> { T apply(List<Device> devices) throws Exception; }
+    /** Records that passed a full verification, paired with the exact database bytes they were read from. */
+    private record Snapshot(byte[] content, List<Device> devices) {}
     private static final ObjectMapper JSON=new ObjectMapper();
     private static final SecureRandom RANDOM=new SecureRandom();
     private static final Base64.Encoder ENCODER=Base64.getUrlEncoder().withoutPadding();
@@ -37,6 +39,10 @@ final class TrustedDeviceStore implements AutoCloseable {
     private final String nodeId, ownerEmail, ownerSubject, keyCheck;
     private final Clock clock;
     private final byte[] lookupKey, identityKey;
+    // Held open until close(): closing any other descriptor of this file would drop SQLite's POSIX locks.
+    private final FileChannel contents;
+    private final Object databaseKey;
+    private Snapshot snapshot;
 
     TrustedDeviceStore(Path stateDir, Path keyFile, String nodeId, String ownerEmail, Clock clock) throws Exception {
         this(stateDir,keyFile,nodeId,ownerEmail,"",clock);
@@ -59,6 +65,8 @@ final class TrustedDeviceStore implements AutoCloseable {
         database=directory.resolve("trusted-devices.sqlite");
         if(!Files.exists(database,LinkOption.NOFOLLOW_LINKS))Files.createFile(database,PosixFilePermissions.asFileAttribute(FILE_MODE));
         checkDatabasePaths();
+        databaseKey=fileKey(database);
+        contents=FileChannel.open(database,StandardOpenOption.READ,LinkOption.NOFOLLOW_LINKS);
         Connection opened=DriverManager.getConnection("jdbc:sqlite:"+database);
         try {
             try(var statement=opened.createStatement()) {
@@ -69,7 +77,7 @@ final class TrustedDeviceStore implements AutoCloseable {
             }
             db=opened;
             transaction(devices->null,true);
-        } catch(Exception e) {opened.close();throw new IllegalArgumentException("Trusted-device storage unavailable");}
+        } catch(Exception e) {opened.close();contents.close();throw new IllegalArgumentException("Trusted-device storage unavailable");}
     }
 
     synchronized Issue issue(AccessVerifier.Identity owner) {
@@ -102,16 +110,62 @@ final class TrustedDeviceStore implements AutoCloseable {
         },401);
     }
 
-    /** Internal live-authority check for a session whose browser bearer was already verified. */
+    /**
+     * Internal live-authority check for a session whose browser bearer was already verified.
+     * It runs for every input message. No result is trusted for any length of time: each call
+     * re-reads the key and the database, and skips the SQL transaction and decryption only while
+     * both are exactly what a full verification last accepted. Anything else takes the full path.
+     */
     synchronized Verified verifyDevice(String deviceId) {
         if(!canonical(deviceId,16))throw new Failure(401,"AUTH_REQUIRED");
-        return transact(devices->{
-            for(Device device:devices)if(device.id().equals(deviceId) && !clock.instant().isBefore(device.createdAt())) {
-                var identity=new AccessVerifier.Identity(device.subject(),device.expiresAt());requireIdentity(identity);
-                return new Verified(identity,device.id());
-            }
-            throw new Failure(401,"AUTH_REQUIRED");
+        Verified unchanged=verifyUnchanged(deviceId);
+        if(unchanged!=null)return unchanged;
+        snapshot=null;
+        byte[] before=readDatabaseIfSettled();
+        List<Device> accepted=new ArrayList<>();
+        Verified verified=transact(devices->{
+            accepted.addAll(devices);
+            Verified match=match(devices,deviceId);
+            if(match==null)throw new Failure(401,"AUTH_REQUIRED");
+            return match;
         },401);
+        // Cache only if nothing changed the file while it was being verified.
+        if(before!=null && Arrays.equals(before,readDatabaseIfSettled()))snapshot=new Snapshot(before,List.copyOf(accepted));
+        return verified;
+    }
+
+    /** Returns null whenever the full verification must decide; this path never grants anything new. */
+    private Verified verifyUnchanged(String deviceId) {
+        if(snapshot==null)return null;
+        try {
+            checkStore();
+            if(!Arrays.equals(snapshot.content(),readDatabaseIfSettled()))return null;
+            Instant now=clock.instant();
+            // Any expired record sends the call to the full path, which deletes it.
+            for(Device device:snapshot.devices())if(!now.isBefore(device.expiresAt()))return null;
+            return match(snapshot.devices(),deviceId);
+        } catch(Exception e) {return null;}
+    }
+
+    private Verified match(List<Device> devices,String deviceId) {
+        for(Device device:devices)if(device.id().equals(deviceId) && !clock.instant().isBefore(device.createdAt())) {
+            var identity=new AccessVerifier.Identity(device.subject(),device.expiresAt());requireIdentity(identity);
+            return new Verified(identity,device.id());
+        }
+        return null;
+    }
+
+    /** The current database bytes, or null if unreadable, oversized or accompanied by a journal. */
+    private byte[] readDatabaseIfSettled() {
+        try {
+            for(String suffix:List.of("-journal","-wal","-shm"))
+                if(Files.exists(Path.of(database.toString()+suffix),LinkOption.NOFOLLOW_LINKS))return null;
+            long size=contents.size();
+            if(size>524288)return null;
+            ByteBuffer bytes=ByteBuffer.allocate((int)size);
+            while(bytes.hasRemaining())if(contents.read(bytes,bytes.position())<0)return null;
+            return bytes.array();
+        } catch(Exception e) {return null;}
     }
 
     synchronized List<Map<String,Object>> list(AccessVerifier.Identity owner,String currentToken) {
@@ -147,11 +201,9 @@ final class TrustedDeviceStore implements AutoCloseable {
     }
 
     private <T> T transaction(Operation<T> operation,boolean initialize) throws Exception {
-        checkDirectory();checkDatabasePaths();
-        byte[] master=readMaster();
-        try {if(!constantEquals(keyCheck,hex(derive(master,"store-key-check"))))throw new GeneralSecurityException();}
-        finally {Arrays.fill(master,(byte)0);}
-        try(var statement=db.createStatement()){statement.execute("BEGIN IMMEDIATE");}
+        checkStore();
+        // Drop SQLite's page cache so that the records are read from the file as it is now.
+        try(var statement=db.createStatement()){statement.execute("PRAGMA shrink_memory");statement.execute("BEGIN IMMEDIATE");}
         try {
             validateMetadata(initialize);
             List<Device> records=readDevices();
@@ -262,7 +314,7 @@ final class TrustedDeviceStore implements AutoCloseable {
         if(!Files.isDirectory(parent,LinkOption.NOFOLLOW_LINKS) || !permissions.contains(PosixFilePermission.OWNER_READ)
             || !permissions.contains(PosixFilePermission.OWNER_EXECUTE) || permissions.stream().anyMatch(p->p.name().startsWith("GROUP_")||p.name().startsWith("OTHERS_")))throw new GeneralSecurityException();
         if(!Files.isRegularFile(keyFile,LinkOption.NOFOLLOW_LINKS) || Files.size(keyFile)!=32
-            || !Files.getOwner(keyFile,LinkOption.NOFOLLOW_LINKS).equals(Files.getOwner(directory,LinkOption.NOFOLLOW_LINKS)))throw new GeneralSecurityException();
+            || !uid(keyFile).equals(uid(directory)))throw new GeneralSecurityException();
         Set<PosixFilePermission> mode=Files.getPosixFilePermissions(keyFile,LinkOption.NOFOLLOW_LINKS);
         if(!mode.equals(FILE_MODE) && !mode.equals(PosixFilePermissions.fromString("r--------")))throw new GeneralSecurityException();
         try(var channel=FileChannel.open(keyFile,StandardOpenOption.READ,LinkOption.NOFOLLOW_LINKS)) {
@@ -275,14 +327,27 @@ final class TrustedDeviceStore implements AutoCloseable {
         rejectSymlinks(directory);
         if(!Files.isDirectory(directory,LinkOption.NOFOLLOW_LINKS) || !Files.getPosixFilePermissions(directory,LinkOption.NOFOLLOW_LINKS).equals(DIRECTORY_MODE))throw new GeneralSecurityException();
     }
+    /** File permissions, the unreplaced database file and the unchanged master key. */
+    private void checkStore() throws Exception {
+        checkDirectory();checkDatabasePaths();
+        byte[] master=readMaster();
+        try {if(!constantEquals(keyCheck,hex(derive(master,"store-key-check"))))throw new GeneralSecurityException();}
+        finally {Arrays.fill(master,(byte)0);}
+    }
+    /** Numeric owner: Files.getOwner also looks up the user name, too slow for a per-message check. */
+    private static Object uid(Path path) throws Exception {return Files.getAttribute(path,"unix:uid",LinkOption.NOFOLLOW_LINKS);}
+    private static Object fileKey(Path path) throws Exception {
+        return Objects.requireNonNull(Files.readAttributes(path,BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS).fileKey());
+    }
     private void checkDatabasePaths() throws Exception {
         for(String suffix:List.of("","-journal","-wal","-shm")) {
             Path path=Path.of(database.toString()+suffix);
             if(Files.exists(path,LinkOption.NOFOLLOW_LINKS) && (!Files.isRegularFile(path,LinkOption.NOFOLLOW_LINKS)
                 || Files.isSymbolicLink(path) || !Files.getPosixFilePermissions(path,LinkOption.NOFOLLOW_LINKS).equals(FILE_MODE)
-                || !Files.getOwner(path,LinkOption.NOFOLLOW_LINKS).equals(Files.getOwner(directory,LinkOption.NOFOLLOW_LINKS))))throw new GeneralSecurityException();
+                || !uid(path).equals(uid(directory))))throw new GeneralSecurityException();
         }
-        if(Files.size(database)>524288)throw new GeneralSecurityException();
+        // SQLite keeps using the file it opened, so another file at this path means the store was replaced.
+        if(Files.size(database)>524288 || (databaseKey!=null && !databaseKey.equals(fileKey(database))))throw new GeneralSecurityException();
     }
     private static void rejectSymlinks(Path path) throws Exception {
         Path component=path.getRoot();for(Path part:path){component=component.resolve(part);if(Files.isSymbolicLink(component))throw new GeneralSecurityException();}
@@ -297,5 +362,12 @@ final class TrustedDeviceStore implements AutoCloseable {
     private static boolean constantEquals(String first,String second) {
         return first!=null && second!=null && MessageDigest.isEqual(first.getBytes(StandardCharsets.UTF_8),second.getBytes(StandardCharsets.UTF_8));
     }
-    public synchronized void close() throws SQLException {try{db.close();}finally{Arrays.fill(lookupKey,(byte)0);Arrays.fill(identityKey,(byte)0);}}
+    public synchronized void close() throws SQLException {
+        snapshot=null;
+        try{db.close();}
+        finally {
+            Arrays.fill(lookupKey,(byte)0);Arrays.fill(identityKey,(byte)0);
+            try{contents.close();}catch(java.io.IOException ignored){}
+        }
+    }
 }
