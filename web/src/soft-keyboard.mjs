@@ -29,7 +29,7 @@ export function translateSoftInput(inputType,data=null,value='') {
  * Browser-event translator. State contains only transaction flags, never typed text.
  * resetBoundary() ends one synchronous browser edit transaction; the DOM binding calls it in a microtask.
  */
-export function createSoftInputTranslator({onText,onKey,onUnsupported}) {
+export function createSoftInputTranslator({onText,onKey,onUnsupported,onLines=null}) {
   let composing=false,beforeHandled=false,keyHandled=false,compositionCommitted=false;
   const resetBoundary=()=>{beforeHandled=false;keyHandled=false;compositionCommitted=false;};
   const send=edit=>{
@@ -38,6 +38,8 @@ export function createSoftInputTranslator({onText,onKey,onUnsupported}) {
     if(!edit?.text)return;
     // A textarea can report an entire Latin-1 commit, including a line break, as insertText.
     const pieces=edit.text.split(/\r\n|\r|\n/);
+    // A multi-line commit is handed over whole, so it can be refused before its first line or Enter is sent.
+    if(onLines&&pieces.length>1){onLines(pieces);return;}
     pieces.forEach((piece,index)=>{if(index)onKey(ENTER);if(piece)onText(piece);});
   };
   return {
@@ -84,7 +86,7 @@ export function setupSoftKeyboard({textarea,row,getInput,onNotice=()=>{},onResiz
   const clear=()=>{textarea.value='';};
   const current=()=>opened&&owner===getInput()&&doc.activeElement===textarea&&!doc.hidden&&owner?.active()?owner:null;
   const translator=createSoftInputTranslator({
-    onText:text=>current()?.text(text),onKey:key=>current()?.textKey(key),
+    onText:text=>current()?.text(text),onKey:key=>current()?.textKey(key),onLines:lines=>current()?.commit(lines),
     onUnsupported:()=>{if(current())onNotice(t('input.composedText'));}
   });
   const updateButtons=()=>{

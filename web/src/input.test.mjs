@@ -267,26 +267,19 @@ function textFixture(){
   f.input.onPause=message=>notes.push(message);f.input.clock=()=>time;
   const textarea=new EventTarget();textarea.addEventListener('rdg-text-rejected',()=>rejected.push(true));
   f.input.setKeyboardSurface(textarea);f.input.enabled=true;document.activeElement=textarea;notes.length=0;
-  return {...f,notes,rejected,textarea,tick:ms=>{time+=ms;},turn:()=>new Promise(resolve=>setImmediate(resolve))};
+  return {...f,notes,rejected,textarea,tick:ms=>{time+=ms;}};
 }
-test('A commit too long for the gateway rate is rejected whole, with a visible message and nothing queued',async()=>{
+test('A commit too long for the gateway rate is rejected whole, with a visible message and nothing queued',()=>{
   const f=textFixture();assert.ok(SOFT_TEXT_MAX_PER_SECOND*2<1000);
   assert.equal(f.input.text('a'.repeat(600)),false);assert.deepEqual(f.transitions,[]);
   assert.match(f.notes.at(-1),new RegExp(String(SOFT_TEXT_MAX_PER_SECOND)));assert.equal(f.rejected.length,1);
-  await f.turn();f.tick(5000);assert.deepEqual(f.transitions,[],'nothing is typed later');
+  f.tick(5000);assert.deepEqual(f.transitions,[],'nothing is typed later');
   assert.equal(f.input.text('b'),true);assert.equal(f.transitions.length,2);f.input.dispose();
 });
-test('Commits and soft keys share one rolling per-second budget',async()=>{
+test('Commits and soft keys share one rolling per-second budget',()=>{
   const f=textFixture(),max=SOFT_TEXT_MAX_PER_SECOND;
   assert.equal(f.input.text('a'.repeat(max-1)),true);f.tick(500);assert.equal(f.input.textKey('keysym:65293'),true);
   assert.equal(f.input.textKey('keysym:65293'),false);assert.equal(f.transitions.length,max*2);
-  await f.turn();f.tick(499);assert.equal(f.input.text('b'),false);
-  await f.turn();f.tick(1);assert.equal(f.input.text('b'),true,'the first commit has aged out');f.input.dispose();
-});
-test('After a rejection the rest of the same browser edit is dropped, so no later line or Enter runs',async()=>{
-  const f=textFixture();
-  assert.equal(f.input.text('a'.repeat(600)),false);
-  assert.equal(f.input.textKey('keysym:65293'),false);assert.equal(f.input.text('rm x'),false);
-  assert.deepEqual(f.transitions,[]);assert.equal(f.notes.length,1,'one message per rejected edit');
-  await f.turn();assert.equal(f.input.textKey('keysym:65293'),true);f.input.dispose();
+  f.tick(499);assert.equal(f.input.text('b'),false);
+  f.tick(1);assert.equal(f.input.text('b'),true,'the first commit has aged out');f.input.dispose();
 });

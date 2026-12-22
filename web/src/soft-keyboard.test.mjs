@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {translateSoftInput,createSoftInputTranslator,setupSoftKeyboard} from './soft-keyboard.mjs';
+import {RemoteInput,SOFT_TEXT_MAX_PER_SECOND} from './input.mjs';
 
 const edit=(type,inputType,data,extra={})=>({type,inputType,data,cancelable:true,preventDefault(){this.prevented=true;},...extra});
 function translationFixture(){
@@ -159,4 +160,25 @@ test('view-only and lost ownership reject opening or sending, dispose removes ev
   f.getInput().mode='control';f.keyboard.open();f.win.dispatchEvent(new Event('blur'));assert.equal(f.row.hidden,true);
   f.keyboard.dispose();f.dispatch({type:'input',inputType:'insertText',data:'discarded'},'discarded');
   assert.deepEqual(f.sent,[]);assert.equal(f.keyboard.open(),false);assert.equal(f.row.children.length,0);
+});
+
+test('a multi-line commit over the budget sends nothing, not even the lines that would fit, and says so once',t=>{
+  const f=domFixture(),saved={window:globalThis.window,document:globalThis.document};t.after(()=>Object.assign(globalThis,saved));
+  Object.assign(globalThis,{window:f.win,document:f.doc});
+  class Keyboard{reset(){}}
+  class State{constructor(x,y,left,middle,right,up,down){Object.assign(this,{x,y,left,middle,right,up,down});}}
+  class Mouse{static State=State;onEach(){}}Mouse.Touchpad=Mouse;
+  const sent=[],messages=[],surface=new Node(f.doc);
+  const input=new RemoteInput({surface,client:{sendKeyEvent:(down,key)=>sent.push([key,down]),sendMouseState(){}},Guacamole:{Keyboard,Mouse},profile:'mac-native',keysyms:{},
+    onPause:message=>messages.push(message),onFailure:error=>assert.fail(error),clock:()=>0});
+  input.start('control');f.replaceInput(input);f.keyboard.open();messages.length=0;
+  const commit=text=>f.dispatch({type:'input',inputType:'insertText',data:text},text);
+  const tooLong=`ls\n${'a'.repeat(SOFT_TEXT_MAX_PER_SECOND-3)}\n`;   // one over: characters plus Enters
+  commit(tooLong);
+  assert.deepEqual(sent,[]);assert.equal(messages.length,1);assert.match(messages[0],new RegExp(String(SOFT_TEXT_MAX_PER_SECOND)));
+  // Exactly the budget is accepted, counted once: nothing is left over for one more key.
+  commit(tooLong.slice(0,-1));assert.equal(sent.length,SOFT_TEXT_MAX_PER_SECOND*2);
+  assert.deepEqual(sent.slice(4,6),[[65293,1],[65293,0]]);
+  assert.equal(input.textKey('keysym:65293'),false);
+  f.keyboard.dispose();input.dispose();
 });

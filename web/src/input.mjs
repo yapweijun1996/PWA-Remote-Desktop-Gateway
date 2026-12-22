@@ -48,7 +48,7 @@ export class RemoteInput {
     readClipboard=()=>globalThis.navigator?.clipboard?.readText?.()??Promise.reject(new Error('CLIPBOARD_READ_UNAVAILABLE'))}) {
     this.readClipboard=readClipboard;this.onWheel=onWheel;this.onPasteText=onPasteText;this.pasteHold=null;this.pasteKeyHeld=false;this.metaHeld=false;this.surface=surface;this.client=client;this.Guacamole=Guacamole;this.onPause=onPause;this.onFailure=onFailure;
     this.serverKeysyms=Object.freeze({...keysyms});this.keysyms={...keysyms};
-    this.clock=clock;this.schedule=schedule;this.cancel=cancel;this.pointerSurface=pointerSurface;this.scrollWindowStart=-Infinity;this.scrollClicks=0;this.droppedWheelPress=false;this.softSent=[];this.softRejected=false;
+    this.clock=clock;this.schedule=schedule;this.cancel=cancel;this.pointerSurface=pointerSurface;this.scrollWindowStart=-Infinity;this.scrollClicks=0;this.droppedWheelPress=false;this.softSent=[];
     this.pixelsPerClick=SCROLL_SPEEDS[DEFAULT_SCROLL_SPEED];this.wheelPixels=0;this.wheelTokens=WHEEL_BURST;this.wheelStamp=-Infinity;this.wheelTimer=null;this.wheelPoint={x:0,y:0};
     this.enabled=false;this.mode='view';this.altGraph=false;this.leftAltPhysical=false;this.latches=new Set();this.disposers=[];
     this.view=view;this.touchMode='trackpad';this.gestures=new TouchGestures();this.touchTimer=null;this.touchPoints=[];this.keyboardSurface=null;this.keyboardDisposers=[];
@@ -215,10 +215,13 @@ export class RemoteInput {
     this.keyboardDisposers.push(()=>node.removeEventListener('focus',focus),()=>node.removeEventListener('blur',blur));
   }
   consumeLatches(){for(const key of this.latches)this.keys.up(`latch:${key}`);this.latches.clear();}
-  text(value){
-    if(!this.active()||this.keys.snapshot().sources.some(source=>source.physical)||typeof value!=='string'||![...value].every(char=>{const n=char.codePointAt(0);return n>=32&&n<=255&&!(n>=127&&n<160);}))return false;
-    if(!this.admitSoft(value.length))return false;
-    for(const char of value)this.strike(`keysym:${char.codePointAt(0)}`);return true;
+  text(value){return this.commit([value]);}
+  /** One soft-keyboard commit, Enter between lines: validated and admitted as a whole before anything is sent. */
+  commit(lines){
+    const printable=char=>{const n=char.codePointAt(0);return n>=32&&n<=255&&!(n>=127&&n<160);};
+    if(!this.active()||this.keys.snapshot().sources.some(source=>source.physical)||!lines.every(line=>typeof line==='string'&&[...line].every(printable)))return false;
+    if(!this.admitSoft(lines.reduce((sum,line)=>sum+line.length,lines.length-1)))return false;
+    lines.forEach((line,index)=>{if(index)this.strike('keysym:65293');for(const char of line)this.strike(`keysym:${char.codePointAt(0)}`);});return true;
   }
   textKey(key){
     if(!this.active()||!/^keysym:\d+$/.test(key))return false;
@@ -229,15 +232,10 @@ export class RemoteInput {
   strike(key){
     this.run(()=>{this.keys.down('soft:key',key,{physical:false});this.keys.up('soft:key');this.consumeLatches();});return !this.failed;
   }
-  /**
-   * All or nothing against the rolling one-second budget. After a rejection, the rest of the same browser edit (a multi-line
-   * commit arrives as several calls) is dropped too, so no later line or Enter runs without the text before it.
-   */
+  /** All or nothing against the rolling one-second budget. */
   admitSoft(count){
-    if(this.softRejected)return false;
     const now=this.clock();this.softSent=this.softSent.filter(entry=>now-entry.at<1000);
     if(this.softSent.reduce((sum,entry)=>sum+entry.count,0)+count<=SOFT_TEXT_MAX_PER_SECOND){this.softSent.push({at:now,count});return true;}
-    this.softRejected=true;queueMicrotask(()=>{this.softRejected=false;});
     this.onPause(t('input.textTooLong',{max:SOFT_TEXT_MAX_PER_SECOND}));
     this.keyboardSurface?.dispatchEvent(new Event('rdg-text-rejected'));return false;
   }
