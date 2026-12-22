@@ -4,6 +4,7 @@ import javax.websocket.*;
 import org.apache.guacamole.net.GuacamoleTunnel;
 import org.apache.guacamole.protocol.*;
 import java.io.IOException;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** javax WebSocket adapter over official Guacamole transport/parser, with bounded lifetime. */
 public final class DesktopEndpoint extends Endpoint {
@@ -15,6 +16,9 @@ public final class DesktopEndpoint extends Endpoint {
     private Session browser;
     private long windowStart=System.nanoTime();
     private int messages;
+    // Separate from this object's monitor (input): a display send stuck on a slow link must not delay input.
+    private final Object sendLock=new Object();
+    private final AtomicBoolean echoing=new AtomicBoolean();
     DesktopEndpoint(Sessions sessions,GuacdConnector connector){this.sessions=sessions;this.connector=connector;}
     @Override public void onOpen(Session ws,EndpointConfig endpoint) {
         browser=ws;
@@ -47,9 +51,20 @@ public final class DesktopEndpoint extends Endpoint {
         }catch(Exception e){/* Close races and upstream errors share a bounded, payload-free reason. */}
         finally{tunnel.releaseReader();finish("DISCONNECTED");}
     }
-    private synchronized void send(String instruction) throws IOException {
-        if(!browser.isOpen() || desktop.ended.get())throw new IOException("TRANSPORT_CLOSED");
-        try{browser.getBasicRemote().sendText(instruction);}catch(IllegalStateException e){throw new IOException("TRANSPORT_CLOSED");}
+    private void send(String instruction) throws IOException {
+        synchronized(sendLock) {
+            if(!browser.isOpen() || desktop.ended.get())throw new IOException("TRANSPORT_CLOSED");
+            try{browser.getBasicRemote().sendText(instruction);}catch(IllegalStateException e){throw new IOException("TRANSPORT_CLOSED");}
+        }
+    }
+    /** Keep-alive echo, sent off the input thread. A ping that arrives while one is still waiting is dropped, not queued. */
+    private void echo(String ping) {
+        if(!echoing.compareAndSet(false,true))return;
+        Thread sender=new Thread(()->{
+            try{send(ping);}catch(Exception e){finish("DISCONNECTED");}
+            finally{echoing.set(false);}
+        },"rdg-echo");
+        sender.setDaemon(true);sender.start();
     }
     public synchronized void onMessage(String message) {
         if(desktop==null || desktop.ended.get())return;
@@ -61,12 +76,14 @@ public final class DesktopEndpoint extends Endpoint {
             while(offset<chars.length) {
                 int read=parser.append(chars,offset,chars.length-offset);offset+=read;
                 if(parser.hasNext()) {
-                    if(++count>256)throw new Failure(429,"RATE_LIMITED");var i=parser.next();policy.validate(i);instructions.add(i);
+                    if(++count>256)throw new Failure(429,"RATE_LIMITED");var parsed=parser.next();
+                    // The parser reuses its argument buffer, so copy before parsing the next instruction.
+                    var i=new GuacamoleInstruction(parsed.getOpcode(),parsed.getArgs().toArray(new String[0]));policy.validate(i);instructions.add(i);
                 }else if(read==0 || offset==chars.length)throw new Failure(400,"INVALID_PROTOCOL");
             }
             var writer=tunnel.acquireWriter();
             try{for(var i:instructions) {
-                if(i.getOpcode().isEmpty())send(i.toString());
+                if(i.getOpcode().isEmpty())echo(i.toString());
                 else writer.writeInstruction(i);
             }}finally{tunnel.releaseWriter();}
         }catch(Exception e){finish(e instanceof Failure f?f.code:"INVALID_PROTOCOL");}
