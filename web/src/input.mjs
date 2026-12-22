@@ -36,6 +36,11 @@ export const SCROLL_WINDOW_MS=250,SCROLL_MAX_CLICKS=10;
 export const SCROLL_SPEEDS=Object.freeze({slow:53,normal:30,fast:15,faster:8,max:4}),DEFAULT_SCROLL_SPEED='fast';
 /** Wheel clicks: 250/s sustained after a burst of 40 (500 messages/s, under the gateway's 1000/s); excess waits, capped at 200 clicks. */
 export const WHEEL_BURST=40,WHEEL_CLICKS_PER_SECOND=250,WHEEL_BACKLOG_CLICKS=200,PIXELS_PER_LINE=18,PIXELS_PER_PAGE=288;
+/**
+ * Soft-keyboard characters and keys accepted in any second (two messages each, so 500/s; the gateway ends the session above
+ * 1000 messages/s). Anything over is rejected, never queued or paced out.
+ */
+export const SOFT_TEXT_MAX_PER_SECOND=250;
 
 /** One normalized engine stream attached only to the focused remote surface. */
 export class RemoteInput {
@@ -43,7 +48,7 @@ export class RemoteInput {
     readClipboard=()=>globalThis.navigator?.clipboard?.readText?.()??Promise.reject(new Error('CLIPBOARD_READ_UNAVAILABLE'))}) {
     this.readClipboard=readClipboard;this.onWheel=onWheel;this.onPasteText=onPasteText;this.pasteHold=null;this.pasteKeyHeld=false;this.metaHeld=false;this.surface=surface;this.client=client;this.Guacamole=Guacamole;this.onPause=onPause;this.onFailure=onFailure;
     this.serverKeysyms=Object.freeze({...keysyms});this.keysyms={...keysyms};
-    this.clock=clock;this.schedule=schedule;this.cancel=cancel;this.pointerSurface=pointerSurface;this.scrollWindowStart=-Infinity;this.scrollClicks=0;this.droppedWheelPress=false;
+    this.clock=clock;this.schedule=schedule;this.cancel=cancel;this.pointerSurface=pointerSurface;this.scrollWindowStart=-Infinity;this.scrollClicks=0;this.droppedWheelPress=false;this.softSent=[];this.softRejected=false;
     this.pixelsPerClick=SCROLL_SPEEDS[DEFAULT_SCROLL_SPEED];this.wheelPixels=0;this.wheelTokens=WHEEL_BURST;this.wheelStamp=-Infinity;this.wheelTimer=null;this.wheelPoint={x:0,y:0};
     this.enabled=false;this.mode='view';this.altGraph=false;this.leftAltPhysical=false;this.latches=new Set();this.disposers=[];
     this.view=view;this.touchMode='trackpad';this.gestures=new TouchGestures();this.touchTimer=null;this.touchPoints=[];this.keyboardSurface=null;this.keyboardDisposers=[];
@@ -61,6 +66,9 @@ export class RemoteInput {
       this.altGraph=e.getModifierState('AltGraph');
       if(e.code==='AltLeft')this.leftAltPhysical=true;
       if(e.key==='Meta')this.metaHeld=true;
+      // macOS browsers send no key-up for V while Command is held, so a new V key-down ends the previous hold. A V that reaches
+      // the normal key path (a repeat included) must get its own key-up, or it stays held on the remote.
+      if(e.code==='KeyV')this.pasteKeyHeld=false;
       // Automatic clipboard: Command+V is held back until the browser hands over the local text (paste event), which is sent to the
       // Mac first. Guacamole.Keyboard never sees this V, so it is not typed early and the browser's paste default is kept.
       if(this.onPasteText&&this.active()&&e.code==='KeyV'&&e.metaKey&&!e.ctrlKey&&!e.altKey&&!e.shiftKey&&!e.repeat&&!this.pasteHold) {
@@ -209,13 +217,29 @@ export class RemoteInput {
   consumeLatches(){for(const key of this.latches)this.keys.up(`latch:${key}`);this.latches.clear();}
   text(value){
     if(!this.active()||this.keys.snapshot().sources.some(source=>source.physical)||typeof value!=='string'||![...value].every(char=>{const n=char.codePointAt(0);return n>=32&&n<=255&&!(n>=127&&n<160);}))return false;
-    for(const char of value)this.textKey(`keysym:${char.codePointAt(0)}`);return true;
+    if(!this.admitSoft(value.length))return false;
+    for(const char of value)this.strike(`keysym:${char.codePointAt(0)}`);return true;
   }
   textKey(key){
     if(!this.active()||!/^keysym:\d+$/.test(key))return false;
     const keysym=Number(key.slice(7));if(!Number.isSafeInteger(keysym)||keysym<1||keysym>0xffff)return false;
-    if(this.keys.snapshot().sources.some(source=>source.physical))return false;
+    if(this.keys.snapshot().sources.some(source=>source.physical)||!this.admitSoft(1))return false;
+    return this.strike(key);
+  }
+  strike(key){
     this.run(()=>{this.keys.down('soft:key',key,{physical:false});this.keys.up('soft:key');this.consumeLatches();});return !this.failed;
+  }
+  /**
+   * All or nothing against the rolling one-second budget. After a rejection, the rest of the same browser edit (a multi-line
+   * commit arrives as several calls) is dropped too, so no later line or Enter runs without the text before it.
+   */
+  admitSoft(count){
+    if(this.softRejected)return false;
+    const now=this.clock();this.softSent=this.softSent.filter(entry=>now-entry.at<1000);
+    if(this.softSent.reduce((sum,entry)=>sum+entry.count,0)+count<=SOFT_TEXT_MAX_PER_SECOND){this.softSent.push({at:now,count});return true;}
+    this.softRejected=true;queueMicrotask(()=>{this.softRejected=false;});
+    this.onPause(t('input.textTooLong',{max:SOFT_TEXT_MAX_PER_SECOND}));
+    this.keyboardSurface?.dispatchEvent(new Event('rdg-text-rejected'));return false;
   }
   run(fn){if(this.failed)return;try{fn();}catch{this.failed=true;this.protocolCounts.clear();this.enabled=false;this.onFailure('INPUT_FAILURE');}}
   /** Replace the Command keysym for this page only; held keys are released with the old mapping first. */

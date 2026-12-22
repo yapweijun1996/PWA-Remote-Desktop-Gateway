@@ -1,5 +1,5 @@
-import test from 'node:test';import assert from 'node:assert/strict';
-import {logicalKey,encodeKey,RemoteInput,COMMAND_KEY_CANDIDATES,SCROLL_MAX_CLICKS,SCROLL_WINDOW_MS,SCROLL_SPEEDS,DEFAULT_SCROLL_SPEED,WHEEL_BURST,WHEEL_BACKLOG_CLICKS,WHEEL_CLICKS_PER_SECOND} from './input.mjs';
+import test from 'node:test';import assert from 'node:assert/strict';import vm from 'node:vm';import {readFileSync} from 'node:fs';
+import {logicalKey,encodeKey,RemoteInput,SOFT_TEXT_MAX_PER_SECOND,COMMAND_KEY_CANDIDATES,SCROLL_MAX_CLICKS,SCROLL_WINDOW_MS,SCROLL_SPEEDS,DEFAULT_SCROLL_SPEED,WHEEL_BURST,WHEEL_BACKLOG_CLICKS,WHEEL_CLICKS_PER_SECOND} from './input.mjs';
 const keysyms={CommandLeft:0xffe7,CommandRight:0xffe8,OptionLeft:0xffe9,OptionRight:0xffea,ControlLeft:0xffe3,ControlRight:0xffe4};
 function fixture(profile='windows-alt-command',calibrated=keysyms){
   globalThis.window=new EventTarget();const surface=new EventTarget();globalThis.document=new EventTarget();document.hidden=false;document.activeElement=surface;surface.blur=()=>{};surface.focus=()=>{};
@@ -231,4 +231,62 @@ test('A plain V (no Command) is typed normally and its key-up is never swallowed
   f.key('keydown','MetaLeft','Meta',{metaKey:true});f.key('keydown','KeyV','v',{metaKey:true});f.runTimers();up.length=0;
   f.key('keyup','KeyV','v',{metaKey:true});assert.deepEqual(up,[],'the held-back V key-up is consumed once');
   f.key('keyup','KeyV','v');assert.deepEqual(up,['KeyV'],'the next V key-up is not');
+});
+
+// macOS browsers send no key-up for V while Command is held, so the held-back V's key-up never arrives.
+test('macOS: after Command+V with no V key-up, the next plain V is released on the Mac (vendored Guacamole.Keyboard)',()=>{
+  globalThis.window=new EventTarget();globalThis.document=new EventTarget();document.hidden=false;
+  // The vendored keyboard listens with capture on the same node as RemoteInput; one EventTarget keeps their registration order.
+  const surface=new EventTarget();document.activeElement=surface;surface.blur=()=>{};surface.focus=()=>{};
+  const context=vm.createContext({window,document,navigator:{platform:'MacIntel'},setTimeout:()=>0,clearTimeout(){},setInterval:()=>0,clearInterval(){}});context.window=context;
+  vm.runInContext(readFileSync(new URL('../vendor/all.min.js',import.meta.url),'utf8'),context);
+  class State{constructor(x,y,left,middle,right,up,down){Object.assign(this,{x,y,left,middle,right,up,down});}}
+  class Mouse{static State=State;onEach(){}}Mouse.Touchpad=Mouse;
+  const sent=[];
+  const input=new RemoteInput({surface,client:{sendKeyEvent:(down,key)=>sent.push([key,down]),sendMouseState(){}},Guacamole:{Keyboard:context.Guacamole.Keyboard,Mouse},profile:'mac-native',keysyms,
+    onPause(){},onFailure:error=>assert.fail(error),onPasteText:async()=>{},schedule:fn=>{fn.pending=true;return fn;},cancel(){}});
+  input.start('control');input.enabled=true;
+  const key=(type,code,keyName,keyCode,metaKey=false)=>surface.dispatchEvent(Object.assign(new Event(type,{cancelable:true}),{code,key:keyName,keyCode,which:keyCode,location:code==='MetaLeft'?1:0,metaKey,ctrlKey:false,altKey:false,shiftKey:false,repeat:false,getModifierState:()=>false}));
+  key('keydown','MetaLeft','Meta',91,true);key('keydown','KeyV','v',86,true);input.settlePaste('');
+  key('keyup','MetaLeft','Meta',91);          // no key-up for V: macOS does not send one
+  sent.length=0;key('keydown','KeyV','v',86);
+  surface.dispatchEvent(Object.assign(new Event('keypress',{cancelable:true}),{charCode:118,keyCode:118,which:118,getModifierState:()=>false}));   // browsers fire this for printable keys
+  key('keyup','KeyV','v',86);
+  assert.deepEqual(sent,[[118,1],[118,0]]);input.dispose();
+});
+test('A repeated V that reaches the normal key path after a held-back Left Alt+V is released by its key-up',async()=>{
+  const f=altPasteFixture(async()=>'x');const up=[];f.surface.addEventListener('keyup',e=>up.push(e.code));
+  f.key('keydown','AltLeft','Alt',{altKey:true});f.key('keydown','KeyV','v',{altKey:true});await f.settle();
+  f.key('keydown','KeyV','v',{altKey:true,repeat:true});assert.deepEqual(f.reachedGuacamole,['AltLeft','KeyV']);
+  f.key('keyup','KeyV','v',{altKey:true});assert.deepEqual(up,['KeyV']);
+});
+
+// ---- soft-keyboard text is bounded: the gateway ends a session above 1000 messages/s (two messages per character) -----------
+function textFixture(){
+  const f=fixture('mac-native'),notes=[],rejected=[];let time=0;
+  f.input.onPause=message=>notes.push(message);f.input.clock=()=>time;
+  const textarea=new EventTarget();textarea.addEventListener('rdg-text-rejected',()=>rejected.push(true));
+  f.input.setKeyboardSurface(textarea);f.input.enabled=true;document.activeElement=textarea;notes.length=0;
+  return {...f,notes,rejected,textarea,tick:ms=>{time+=ms;},turn:()=>new Promise(resolve=>setImmediate(resolve))};
+}
+test('A commit too long for the gateway rate is rejected whole, with a visible message and nothing queued',async()=>{
+  const f=textFixture();assert.ok(SOFT_TEXT_MAX_PER_SECOND*2<1000);
+  assert.equal(f.input.text('a'.repeat(600)),false);assert.deepEqual(f.transitions,[]);
+  assert.match(f.notes.at(-1),new RegExp(String(SOFT_TEXT_MAX_PER_SECOND)));assert.equal(f.rejected.length,1);
+  await f.turn();f.tick(5000);assert.deepEqual(f.transitions,[],'nothing is typed later');
+  assert.equal(f.input.text('b'),true);assert.equal(f.transitions.length,2);f.input.dispose();
+});
+test('Commits and soft keys share one rolling per-second budget',async()=>{
+  const f=textFixture(),max=SOFT_TEXT_MAX_PER_SECOND;
+  assert.equal(f.input.text('a'.repeat(max-1)),true);f.tick(500);assert.equal(f.input.textKey('keysym:65293'),true);
+  assert.equal(f.input.textKey('keysym:65293'),false);assert.equal(f.transitions.length,max*2);
+  await f.turn();f.tick(499);assert.equal(f.input.text('b'),false);
+  await f.turn();f.tick(1);assert.equal(f.input.text('b'),true,'the first commit has aged out');f.input.dispose();
+});
+test('After a rejection the rest of the same browser edit is dropped, so no later line or Enter runs',async()=>{
+  const f=textFixture();
+  assert.equal(f.input.text('a'.repeat(600)),false);
+  assert.equal(f.input.textKey('keysym:65293'),false);assert.equal(f.input.text('rm x'),false);
+  assert.deepEqual(f.transitions,[]);assert.equal(f.notes.length,1,'one message per rejected edit');
+  await f.turn();assert.equal(f.input.textKey('keysym:65293'),true);f.input.dispose();
 });

@@ -274,6 +274,7 @@ const entries = {
   'connection.VIDEO_DECODE_FAILED': ['Video decoding failed repeatedly. Reconnect or use Screen Sharing.', '视频解码反复失败。请重连或使用屏幕共享。'],
   'connection.VIDEO_UNAVAILABLE': ['No picture arrived from the host agent. Reconnect or use Screen Sharing.', '未收到主机代理的画面。请重连或使用屏幕共享。'],
   'input.localIme': ['Local IME: use the Text / Clipboard panel.', '本机输入法：请使用文本／剪贴板面板。'],
+  'input.textTooLong': ['Too much text at once, so not all of it was typed (limit {max} characters per second). Check the Mac, then use the Text / Clipboard panel for long text.', '一次输入的文字过多，因此没有全部输入（每秒上限 {max} 个字符）。请检查 Mac 上的内容，长文本请使用文本／剪贴板面板。'],
   'input.releasePhysical': ['Release physical keys before a virtual chord.', '发送虚拟组合键前，请松开实体按键。'],
   'input.pasteFailed': ['The text could not be sent to the Mac, so nothing was pasted. Try again.', '文字未能发送到 Mac，因此没有粘贴。请重试。'],
   'input.clipboardReadDenied': ['Nothing was pasted: the browser did not allow reading this computer’s clipboard. Click Allow when asked, then press Left Alt+V again.', '未粘贴：浏览器不允许读取本机剪贴板。出现提示时请点“允许”，然后再按一次左 Alt+V。'],
