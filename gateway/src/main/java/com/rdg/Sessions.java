@@ -172,6 +172,7 @@ final class Sessions implements AutoCloseable {
         boolean registered=registry!=null&&device!=null&&device.startsWith("dev_");
         if(registered) {
             if(!backend.equals("agent"))throw new Failure(400,"INVALID_REQUEST");
+            config.requireUnblocked();
             if(!device.matches("dev_[0-9a-f]{24}")||!registry.mayUse(app.subject,device))throw new Failure(404,"DEVICE_UNKNOWN");
             if(desktops.values().stream().anyMatch(d->device.equals(d.device))||intents.values().stream().anyMatch(i->device.equals(i.device)&&!i.consumed&&ticker.getAsLong()<i.expires))throw new Failure(409,"CONTROL_BUSY");
         } else if(backend.equals("agent")) {
@@ -198,7 +199,8 @@ final class Sessions implements AutoCloseable {
         Intent i=intents.get(id);
         boolean registered=i!=null&&i.device!=null;
         if(expected.equals("vnc"))config.requireDesktop();
-        else if(!registered)config.requireAgent();
+        else if(registered)config.requireUnblocked();
+        else config.requireAgent();
         if(cleanupUncertain)throw new Failure(503,"CLEANUP_UNCERTAIN");
         if(ticker.getAsLong()<maintenanceUntil)throw new Failure(409,"UPDATE_IN_PROGRESS");
         if(i==null)throw new Failure(410,"INTENT_EXPIRED");

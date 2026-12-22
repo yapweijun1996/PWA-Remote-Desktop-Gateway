@@ -34,6 +34,8 @@ let touchMode=loadTouchMode();
 const softKeyboard=setupSoftKeyboard({textarea:$('softKeyboard'),row:$('softKeys'),getInput:()=>adapter?.input,
   getProfile:()=>$('profile').value,onNotice:message=>{$('inputStatus').textContent=message;$('keyboardNotice').textContent=message;$('keyboardNotice').hidden=false;},
   onResize:()=>adapter?.resize?.()});
+// The input layer refused over-long text: repeat its status line in the notice that stays visible above the soft keyboard.
+$('softKeyboard').addEventListener('rdg-text-rejected',()=>{$('keyboardNotice').textContent=$('inputStatus').textContent;$('keyboardNotice').hidden=false;});
 function renderTouchMode(){
   const button=$('touchModeBtn'),label=button.querySelector('.action-label');
   label.dataset.i18n=touchMode==='touch'?'mobile.touch':'mobile.trackpad';

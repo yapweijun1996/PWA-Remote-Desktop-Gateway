@@ -13,15 +13,17 @@ A browser (PWA) remote desktop for the owner's Macs: vanilla JavaScript client, 
 - Optional owner setup and remembered browsers: see `docs/18_OWNER_SETUP_AND_TRUSTED_DEVICES.md`.
 - **NOT VERIFIED:** keyboard input effect, clipboard over the dial-out link, a real reboot with autostart, Safari and iOS, a second network, Cloudflare Free plan limits.
 - **Not started:** Linux agent, Windows agent, signed installer and hardening (M3 to M5).
-- No CI. The Java tests need JDK 17.
+- CI: `.github/workflows/ci.yml` runs the tests and the build on push and pull request. It does not run artifact, browser or device checks. See the Actions tab for results.
 
 Open work and owner decisions: `task.md`.
 
-## Known issues (not fixed)
-Found by code review on 2026-12-22.
-- After Command+V from a macOS browser, the V key can stay held on the remote Mac (`web/src/input.mjs`; reproduced in Node, not in a real browser).
-- A very long soft-keyboard commit can exceed the gateway message rate and end the session (client side reproduced; gateway rejection from code reading).
-- The `BLOCKED` desktop policy does not stop registered dial-in devices (`Sessions.java`; code reading).
+## Known limits and open issues
+Three bugs found on 2026-12-22 (V key held after Command+V, long soft-keyboard commits ending the session, `BLOCKED` not covering registered devices) are fixed in source. The fixes are not deployed and were not tried in a real browser or on a real Mac.
+
+- Soft-keyboard input is limited to 250 characters per second; a longer commit is rejected whole (`SOFT_TEXT_MAX_PER_SECOND` in `web/src/input.mjs`).
+- Under `BLOCKED`, only desktop sessions are refused. Pairing, device dial-in and listing still work; whether they should is an owner decision.
+- From code reading, not tested: the VNC path uses one lock for display sending and input; trusted-browser mode does a SQLite write for every input message; the audit log has no pairing, revoke or denial events; the Mac agent has no inbound liveness deadline; a key repeat of a held Command+V is not intercepted.
+- `GatewayIntegrationTest.scopedForeignAppIsDeniedBeforeAndAfterConsumedIntentExpiry` failed once on 2026-12-22 and passed on rerun; cause unknown.
 
 ## Code map
 | Path | What is there |
@@ -49,6 +51,7 @@ npm test
 npm run test:spike
 npm run test:backup
 npm run verify          # checks the original handoff at a pinned revision, not this code
+npm run build:web       # needed before the Java tests
 npm run test:gateway    # Java tests; JDK 17, downloads Maven on first use
 npm run build           # web and gateway, with dependency verification
 ```
@@ -65,8 +68,8 @@ npm run build           # web and gateway, with dependency verification
 | Before touching a host | `docs/15` |
 
 ## Out-of-date text to watch for
-- `README.md` and `START_HERE_先读这里.md` still describe real-device use as blocked or the app as unbuilt in places.
+- The lower sections of `PROGRESS.md` and `docs/17` still say real-Mac release is blocked or that the work is on a branch.
+- `qa/acceptance-matrix.csv` does not include later observations.
 - `AI_AGENT_TASK_PROMPT.md` was written before the app existed.
 - `docs/01` to `docs/11` began as that specification. Some have been updated with the code (for example `docs/08`); 01, 02, 04, 05, 10 and 11 have not changed since 2026-10-02.
-- `agent/macos/README.md` opens by calling the agent a prototype that is not wired in; `docs/20` supersedes that.
 - `AGENTS.md` requires a signed Access JWT on every protected API and WebSocket upgrade. The trusted-browser mode and the `/agent/*` bypass are owner-approved exceptions recorded in `docs/18` and `docs/20`. They do not permit further exceptions.
