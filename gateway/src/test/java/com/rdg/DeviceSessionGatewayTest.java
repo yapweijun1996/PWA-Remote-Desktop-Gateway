@@ -68,7 +68,7 @@ class DeviceSessionGatewayTest {
             socket.sendText("{\"t\":\"hello\",\"deviceId\":\""+id+"\"}",true).get(2,TimeUnit.SECONDS);until(()->ready.get()||closed.get());return this;
         }
         @Override public void onOpen(WebSocket ws){ws.request(1);}
-        final AtomicInteger pongs=new AtomicInteger();
+        final AtomicInteger pongs=new AtomicInteger(),pongsAtReceipt=new AtomicInteger(-1);
         @Override public CompletionStage<?> onPong(WebSocket ws,ByteBuffer data){pongs.incrementAndGet();ws.request(1);return null;}
         @Override public CompletionStage<?> onText(WebSocket ws,CharSequence data,boolean last) {
             partial.append(data);ws.request(1);if(!last)return null;
@@ -85,6 +85,7 @@ class DeviceSessionGatewayTest {
                         ws.sendText(AgentFixture.CONFIG,true).join();ws.sendBinary(ByteBuffer.wrap(AgentFixture.frame(true,0,64)),true).join();
                     }
                     case "end" -> {ends.incrementAndGet();if(confirmEnd)ws.sendText("{\"t\":\"ended\"}",true);}
+                    case "alive" -> pongsAtReceipt.compareAndSet(-1,pongs.get());
                     default -> received.add(text);
                 }
             }catch(Exception e){throw new AssertionError(e);}
@@ -95,10 +96,15 @@ class DeviceSessionGatewayTest {
     }
     static final class Browser implements WebSocket.Listener {
         final List<String> texts=new CopyOnWriteArrayList<>();final AtomicLong binaries=new AtomicLong();final AtomicBoolean closed=new AtomicBoolean();volatile WebSocket socket;
+        volatile long pauseMillis;   // a slow viewer: waits this long before it takes the next piece of video
         private final StringBuilder partial=new StringBuilder();
         @Override public void onOpen(WebSocket ws){socket=ws;ws.request(1);}
         @Override public CompletionStage<?> onText(WebSocket ws,CharSequence data,boolean last){partial.append(data);if(last){texts.add(partial.toString());partial.setLength(0);}ws.request(1);return null;}
-        @Override public CompletionStage<?> onBinary(WebSocket ws,ByteBuffer data,boolean last){if(last)binaries.incrementAndGet();ws.request(1);return null;}
+        @Override public CompletionStage<?> onBinary(WebSocket ws,ByteBuffer data,boolean last){
+            if(last)binaries.incrementAndGet();
+            if(pauseMillis==0)ws.request(1);else CompletableFuture.delayedExecutor(pauseMillis,TimeUnit.MILLISECONDS).execute(()->ws.request(1));
+            return null;
+        }
         @Override public CompletionStage<?> onClose(WebSocket ws,int code,String reason){closed.set(true);return null;}
         @Override public void onError(WebSocket ws,Throwable t){closed.set(true);}
         boolean has(String type){return texts.stream().anyMatch(t->t.contains("\"t\":\""+type+"\""));}
@@ -152,6 +158,20 @@ class DeviceSessionGatewayTest {
         until(()->browser.has("ready"));
         device.socket.sendPing(ByteBuffer.wrap(new byte[]{2})).get(2,TimeUnit.SECONDS);until(()->device.pongs.get()==2);
         assertFalse(device.closed.get());
+    }
+
+    /** A viewer that drains slowly keeps the device's ping waiting behind video; the agent must still hear from the gateway in time. */
+    @Test void aSlowViewerDelaysThePongButTheDeviceIsToldTheLinkIsAlive() throws Exception {
+        var device=new Device().pair().connect();
+        var browser=browse(Config.JSON.readTree(intentFor(device.id,"agent").body()).path("intentId").asText());
+        until(()->browser.binaries.get()==1);browser.pauseMillis=5;
+        time.advance(DeviceHub.RECEIPT_INTERVAL.toSeconds());
+        int frames=24;var sent=CompletableFuture.<WebSocket>completedFuture(null);
+        for(int n=1;n<=frames;n++){int sequence=n;sent=sent.thenCompose(ignored->device.socket.sendBinary(ByteBuffer.wrap(AgentFixture.frame(false,sequence,256*1024)),true));}
+        sent.thenCompose(ignored->device.socket.sendPing(ByteBuffer.wrap(new byte[]{3})));
+        until(()->device.pongs.get()==1);
+        assertEquals(0,device.pongsAtReceipt.get(),"told while its ping was still waiting behind the video");
+        until(()->browser.binaries.get()==frames+1);assertFalse(device.closed.get()||browser.closed.get(),"the slow session goes on");
     }
 
     @Test void pairingEndpointRefusesBrowsersBadBodiesAndBruteForce() throws Exception {
