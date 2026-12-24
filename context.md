@@ -28,7 +28,7 @@ Fixes made on 2026-12-22 are in source only: none is deployed, and none was trie
 - Trusted-device store: a denied check rolls back the deletion of expired records, so turning the clock back could make one valid again.
 - `contracts/openapi.yaml` and `docs/04` do not describe the anonymous records or `deviceId` in `/api/history`; `docs/08` does.
 - `GatewayIntegrationTest.scopedForeignAppIsDeniedBeforeAndAfterConsumedIntentExpiry` failed once on 2026-12-22 and passed on rerun; cause unknown.
-- `DeviceSessionGatewayTest` timed out twice on 2026-12-25 waiting 5 s for the browser's `ready` (two different tests) on a Mac with a load average near 40. Later repeats on `main` and on the branch passed; load is the likely cause, not proven.
+- `DeviceSessionGatewayTest` can time out in `Device.connect` on a busy machine. Cause: the test's fake device sends its `proof` while its `hello` send is still pending, the JDK WebSocket refuses it (`Send pending`), and the fixture ignores that error. Reproduced on 2026-12-25 with the code of `main` (5 of 839 handshakes) and of the load-number branch (2 of 1121). The fixture is not fixed yet; the real agent does not use this code.
 - Run `RealAgentDialTest` (`RDG_AGENT_BINARY`) on its own: in one JVM with the gateway tests it starts the JDK HTTP client before they allow the `Host` header, and they fail.
 
 ## Code map
