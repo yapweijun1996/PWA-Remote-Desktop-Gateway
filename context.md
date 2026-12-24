@@ -2,7 +2,7 @@
 
 Read this first. It says what exists now and where it lives. `AGENTS.md` holds the rules; this file holds no rules of its own.
 
-Last updated: 2026-12-22. Deployment facts come from `task.md` and `PROGRESS.md` as of 2026-12-02 and were not re-checked against the live host on 2026-12-22.
+Last updated: 2026-12-25. Deployment facts come from `task.md` and `PROGRESS.md` as of 2026-12-02 and were not re-checked against the live host on 2026-12-22.
 
 ## What this is
 A browser (PWA) remote desktop for the owner's Macs: vanilla JavaScript client, Java 17 gateway on embedded Tomcat 9, Cloudflare Access and Tunnel in front. It is an implemented application, not only a specification.
@@ -18,11 +18,12 @@ A browser (PWA) remote desktop for the owner's Macs: vanilla JavaScript client, 
 Open work and owner decisions: `task.md`.
 
 ## Known limits and open issues
-Fixes made on 2026-12-22 are in source only: none is deployed, and none was tried in a real browser, on a real Mac or against a real `guacd`. They cover keyboard input (stuck V, long commits), `BLOCKED` for registered devices, the VNC input lock, the Mac agent liveness deadline, audit events and the trusted-device check. The agent fix needs a rebuilt agent, which needs Screen Recording and Accessibility granted again.
+Fixes made on 2026-12-22 are in source only: none is deployed, and none was tried in a real browser, on a real Mac or against a real `guacd`. They cover keyboard input (stuck V, long commits), `BLOCKED` for registered devices, the VNC input lock, the Mac agent liveness deadline, the slow-viewer receipt (2026-12-25), audit events and the trusted-device check. The agent fix needs a rebuilt agent, which needs Screen Recording and Accessibility granted again.
 
 - Soft-keyboard input is limited to 250 characters per second; a longer commit is rejected whole (`SOFT_TEXT_MAX_PER_SECOND` in `web/src/input.mjs`).
 - Under `BLOCKED`, only desktop sessions are refused. Pairing, device dial-in and listing still work; whether they should is an owner decision.
-- The Mac agent drops a link whose ping goes unanswered for 15 s, including a very congested one.
+- The Mac agent drops a link on which it hears nothing for 15 s after a ping. With a slow viewer the pong is late, so the gateway sends a receipt (`alive`) during a session; an agent with the deadline needs a gateway with the receipt. Reproduced and fixed on loopback only, with 2 to 4 MiB of buffering added to stand in for a tunnel; not measured through Cloudflare.
+- A viewer so slow that one browser write takes over 5 s is still disconnected by the gateway (seen on loopback at 500 kbit/s and below with a 4 Mbit/s stream); the Mac stays online.
 - A key repeat of a held Command+V is not intercepted (code reading, not tested).
 - Trusted-device store: a denied check rolls back the deletion of expired records, so turning the clock back could make one valid again.
 - `contracts/openapi.yaml` and `docs/04` do not describe the anonymous records or `deviceId` in `/api/history`; `docs/08` does.

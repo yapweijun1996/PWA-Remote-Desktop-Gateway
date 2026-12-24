@@ -59,8 +59,10 @@ Instead of listening on loopback, the agent can dial the gateway and serve sessi
 - Liveness: the gateway sends nothing of its own while idle, so after `ready` the agent sends a WebSocket ping every 5 s.
   If a ping and everything after it gets no answer (no pong, no message) for 15 s, the link is dropped: keys and buttons
   are released, the session ends and the agent reconnects. A silent network drop is noticed within about 21 s. Servers
-  must answer pings by RFC 6455, so no gateway update is needed. A link so congested that a pong takes over 15 s is
-  dropped too. Test (loopback, stand-in session, no permissions): `node agent/macos/test/dialer-liveness.mjs`.
+  must answer pings by RFC 6455. During a session a slow viewer can hold the pong up behind undelivered video, so the
+  gateway also sends `{"t":"alive"}`, at most every 5 s, once the browser has taken a message from this device; any message
+  counts as an answer. A gateway without that receipt can still lose a healthy session to a slow viewer, so update the
+  gateway before the agent. Test (loopback, stand-in session, no permissions): `node agent/macos/test/dialer-liveness.mjs`.
 - Only `https` gateways are accepted, except `http://127.0.0.1` for local tests.
 - Verified: loopback (`RealAgentDialTest` with `RDG_AGENT_BINARY`), and on one real Mac through the public origin: video,
   control granted, pointer input and revoke (docs/20, 2026-12-02 updates). Keyboard input effect and clipboard over

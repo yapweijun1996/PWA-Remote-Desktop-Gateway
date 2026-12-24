@@ -22,6 +22,8 @@ final class DeviceHub {
         /** The device was revoked while this session was live; the default treats it like any other close. */
         default void revoked(){closed();}}
     static final Duration HANDSHAKE_TIMEOUT=Duration.ofSeconds(5), HEARTBEAT_STALE=Duration.ofSeconds(30), ENDING_TIMEOUT=Duration.ofSeconds(5);
+    /** At most one receipt per interval; far enough inside the agent's 15 s liveness deadline to absorb one 5 s browser write. */
+    static final Duration RECEIPT_INTERVAL=Duration.ofSeconds(5);
     static final String PROTOCOL="rdg-device.v1";
     static final int MAX_PENDING=16;
     private static final SecureRandom RANDOM=new SecureRandom();
@@ -59,7 +61,7 @@ final class DeviceHub {
     /** One agent connection. Feed it messages; call {@link #onClose} when the transport ends. */
     final class Connection {
         private final Channel channel;private final Instant opened=clock.instant();
-        private String state="HELLO",deviceId;private byte[] nonce;private Sink sink;private Instant endingSince;
+        private String state="HELLO",deviceId;private byte[] nonce;private Sink sink;private Instant endingSince,receiptAt;
         private Connection(Channel channel){this.channel=channel;}
 
         void onMessage(String text) {
@@ -72,7 +74,7 @@ final class DeviceHub {
                 else control(text);
             }
             flush();
-            if(forward!=null)forward.text(text);
+            if(forward!=null){forward.text(text);delivered(forward);}
         }
         void onBinary(ByteBuffer frame) {
             Sink forward=null;
@@ -81,7 +83,21 @@ final class DeviceHub {
                 else if(!state.equals("ENDING"))drop();
             }
             flush();
-            if(forward!=null)forward.binary(frame);
+            if(forward!=null){forward.binary(frame);delivered(forward);}
+        }
+        /**
+         * The browser has taken a message of this session. A slow browser holds up everything behind it on this socket, the
+         * agent's ping included, and the agent would take a healthy link for a dead one. The way back is free, so the agent is
+         * told there. Sent only for traffic just read from the device, never by a timer: a dead link still goes silent.
+         */
+        private void delivered(Sink to) {
+            synchronized(DeviceHub.this) {
+                Instant now=clock.instant();
+                if(sink!=to||!state.equals("SESSION")||now.isBefore(receiptAt.plus(RECEIPT_INTERVAL)))return;
+                receiptAt=now;
+                try{channel.send("{\"t\":\"alive\"}");}catch(Exception e){drop();}
+            }
+            flush();
         }
         void onClose(){synchronized(DeviceHub.this){release();}flush();}
 
@@ -151,7 +167,7 @@ final class DeviceHub {
         Connection c=ready.get(deviceId);
         if(c==null||!status(deviceId).equals("ONLINE")||!registry.active(deviceId))throw new Failure(502,"AGENT_UNAVAILABLE");
         if(!c.state.equals("READY"))throw new Failure(409,"CONTROL_BUSY");
-        c.state="SESSION";c.sink=sink;return new Link(c,sink);
+        c.state="SESSION";c.sink=sink;c.receiptAt=clock.instant();return new Link(c,sink);
     }
 
     /** Revocation: drop the live connection (and its session) at once; the registry refuses any reconnect. */
