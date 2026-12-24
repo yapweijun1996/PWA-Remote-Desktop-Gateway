@@ -60,6 +60,7 @@ class DeviceRegistryGatewayTest {
         String id=registry.redeem(json.path("code").asText(),Base64.getEncoder().encodeToString(kp.getPublic().getEncoded()),"agent");
         var list=Config.JSON.readTree(ok("GET","/api/registry/devices",null).body());
         assertEquals(1,list.size());assertEquals(id,list.get(0).path("id").asText());assertEquals("UNKNOWN",list.get(0).path("status").asText(),"never fabricated ONLINE");
+        assertTrue(list.get(0).has("metrics")&&list.get(0).path("metrics").isNull(),"no numbers without a live device");
         String text=list.toString();for(String banned:List.of("host","port","address","publicKey","password","token","ip"))assertFalse(text.toLowerCase().contains("\""+banned+"\""),banned);
     }
     static List<String> iterable(Iterator<String> it){var l=new ArrayList<String>();it.forEachRemaining(l::add);return l;}

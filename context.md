@@ -2,7 +2,7 @@
 
 Read this first. It says what exists now and where it lives. `AGENTS.md` holds the rules; this file holds no rules of its own.
 
-Last updated: 2026-12-22. Deployment facts come from `task.md` and `PROGRESS.md` as of 2026-12-02 and were not re-checked against the live host on 2026-12-22.
+Last updated: 2026-12-22. Deployment facts come from `task.md` and `PROGRESS.md` as of 2026-12-02. Seen from outside on 2026-12-25: `remote.yapweijun1996.com` works but lists only the Ubuntu VM and has no registry route (404), and `remote-mini.yapweijun1996.com`, the documented multi-device address, answers Cloudflare error 1033 (no tunnel connected).
 
 ## What this is
 A browser (PWA) remote desktop for the owner's Macs: vanilla JavaScript client, Java 17 gateway on embedded Tomcat 9, Cloudflare Access and Tunnel in front. It is an implemented application, not only a specification.
@@ -10,6 +10,7 @@ A browser (PWA) remote desktop for the owner's Macs: vanilla JavaScript client, 
 ## Current state
 - Two desktop backends: Apache Guacamole 1.6.0 with `guacd` (VNC), and a macOS host agent that streams H.264 through a validating gateway relay.
 - Multi-device mode (pairing code, dial-out agent, device list, revoke) is implemented for macOS and live on one Mac. It is off unless `RDG_DEVICE_REGISTRY_ENABLED=true`.
+- Device load (CPU, GPU, RAM, SSD) on the registered-device cards: in source since 2026-12-25, **not deployed**. It needs the registry mode, a new gateway and a rebuilt agent on each Mac.
 - Optional owner setup and remembered browsers: see `docs/18_OWNER_SETUP_AND_TRUSTED_DEVICES.md`.
 - **NOT VERIFIED:** keyboard input effect, clipboard over the dial-out link, a real reboot with autostart, Safari and iOS, a second network, Cloudflare Free plan limits.
 - **Not started:** Linux agent, Windows agent, signed installer and hardening (M3 to M5).
@@ -27,6 +28,8 @@ Fixes made on 2026-12-22 are in source only: none is deployed, and none was trie
 - Trusted-device store: a denied check rolls back the deletion of expired records, so turning the clock back could make one valid again.
 - `contracts/openapi.yaml` and `docs/04` do not describe the anonymous records or `deviceId` in `/api/history`; `docs/08` does.
 - `GatewayIntegrationTest.scopedForeignAppIsDeniedBeforeAndAfterConsumedIntentExpiry` failed once on 2026-12-22 and passed on rerun; cause unknown.
+- `DeviceSessionGatewayTest` timed out twice on 2026-12-25 waiting 5 s for the browser's `ready` (two different tests) on a Mac with a load average near 40. Later repeats on `main` and on the branch passed; load is the likely cause, not proven.
+- Run `RealAgentDialTest` (`RDG_AGENT_BINARY`) on its own: in one JVM with the gateway tests it starts the JDK HTTP client before they allow the `Host` header, and they fail.
 
 ## Code map
 | Path | What is there |
@@ -40,9 +43,9 @@ Fixes made on 2026-12-22 are in source only: none is deployed, and none was trie
 | `gateway/src/main/java/com/rdg/` | Gateway. `Main` wires routes; `AccessVerifier` and `GatewayFilter` authenticate; `Sessions` owns intents and session lifetime |
 | same, `DesktopEndpoint`, `GuacdConnector`, `InputPolicy` | VNC path |
 | same, `Agent*` | Host agent relay and message validation |
-| same, `Device*` | Pairing, device registry, dial-in connections |
+| same, `Device*` | Pairing, device registry, dial-in connections, load numbers (`DeviceMetrics`) |
 | same, `TrustedDevice*`, `DesktopCredentialStore` | Remembered browsers and stored VNC credential |
-| `agent/macos/Sources/` | Swift agent. `Dialer` is the dial-out mode in use; `Server` and `Token` are the listener mode, which the current deployment no longer uses |
+| `agent/macos/Sources/` | Swift agent. `Metrics` reads the load numbers. `Dialer` is the dial-out mode in use; `Server` and `Token` are the listener mode, which the current deployment no longer uses |
 | `deployment/` | Images, compose overlays, package locks |
 | `scripts/`, `qa/` | Build, verification and browser checks; `qa/implementation/` holds dated evidence |
 | `reference/`, `prototype/`, `spike/` | Design references and experiments, not production code |

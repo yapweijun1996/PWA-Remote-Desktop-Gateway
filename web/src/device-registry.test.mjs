@@ -1,12 +1,12 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {registeredDevices,connectable,statusTone,sameDevices,pairingOffer,secondsLeft,countdown,displayCode,pairingCommand,cleanLabel,MAX_DEVICES,PAIRABLE_TARGETS} from './device-registry.mjs';
+import {registeredDevices,connectable,statusTone,sameDevices,pairingOffer,secondsLeft,countdown,displayCode,pairingCommand,cleanLabel,deviceMetrics,freshMetrics,unknownDevices,metricRows,METRICS_STALE_MS,MAX_DEVICES,PAIRABLE_TARGETS} from './device-registry.mjs';
 
 const id=n=>'dev_'+String(n).padStart(24,'0');
 const entry=(n,extra={})=>({id:id(n),label:'Mac '+n,targetOs:'macos',status:'ONLINE',createdAt:'2026-12-02T00:00:00Z',...extra});
 
 test('Listed devices keep only server-owned display facts and never a target',()=>{
   const [device]=registeredDevices([entry(1,{host:'10.0.0.5',port:5900,protocol:'vnc',password:'x',launchUrl:'https://evil.example/'})]);
-  assert.deepEqual(device,{id:id(1),label:'Mac 1',kind:'registered',targetOs:'macos',status:'ONLINE'});
+  assert.deepEqual(device,{id:id(1),label:'Mac 1',kind:'registered',targetOs:'macos',status:'ONLINE',metrics:null});
 });
 test('A missing or unknown status is UNKNOWN, never ONLINE; malformed entries are dropped',()=>{
   const devices=registeredDevices([entry(1,{status:'online'}),entry(2,{status:undefined}),entry(3,{status:'OFFLINE'}),{id:'dev_x',label:'bad'},{id:id(4),label:''},{id:id(5)},null,entry(3),entry(6,{targetOs:'amiga'})]);
@@ -45,4 +45,25 @@ test('Labels are trimmed and bounded; only targets with a real agent can be pair
   assert.equal(cleanLabel('  Office Mac \n'),'Office Mac');assert.equal(cleanLabel('a\u0000b'),'ab');
   assert.equal(cleanLabel(''),'');assert.equal(cleanLabel('   '),'');assert.equal(cleanLabel('x'.repeat(61)),'');assert.equal(cleanLabel(null),'');
   assert.deepEqual([...PAIRABLE_TARGETS],['macos']);
+});
+
+const load={ageSeconds:4,cpu:85,gpu:0,memory:{used:13*2**30,total:32*2**30},disk:{used:212e9,total:245e9}};
+test('Load numbers are kept only for an ONLINE device with a fresh sample',()=>{
+  const now=1_000_000,[device]=registeredDevices([entry(1,{metrics:{...load,host:'x'}})],now);
+  assert.deepEqual(device.metrics,{at:now-4000,cpu:85,gpu:0,memory:load.memory,disk:load.disk});
+  for(const status of ['OFFLINE','UNKNOWN'])assert.equal(deviceMetrics(load,status,now),null);
+  for(const bad of [null,undefined,{},{...load,ageSeconds:31},{...load,ageSeconds:-1},{...load,ageSeconds:'4'}])assert.equal(deviceMetrics(bad,'ONLINE',now),null);
+  assert.equal(freshMetrics(device.metrics,now-4000+METRICS_STALE_MS),device.metrics);
+  assert.equal(freshMetrics(device.metrics,now-4000+METRICS_STALE_MS+1),null,'expires without another poll');
+  assert.equal(freshMetrics(device.metrics,now-60000),null,'a clock set back does not keep old numbers');assert.equal(freshMetrics(null),null);
+  assert.deepEqual(unknownDevices([device]).map(d=>[d.status,d.metrics]),[['UNKNOWN',null]]);
+});
+test('An unreadable value is unknown, never 0, and does not hide the others',()=>{
+  const metrics=deviceMetrics({ageSeconds:0,cpu:101,gpu:null,memory:{used:5,total:4},disk:load.disk},'ONLINE',0);
+  assert.deepEqual(metricRows(metrics).map(row=>[row.id,row.percent,row.detail]),[['cpu',null,''],['gpu',null,''],['memory',null,''],['disk',87,'212 / 245 GB']]);
+  assert.deepEqual(metricRows(deviceMetrics(load,'ONLINE',0)).map(row=>[row.percent,row.detail]),[[85,''],[0,''],[41,'13 / 32 GB'],[87,'212 / 245 GB']]);
+  assert.ok(metricRows(null).every(row=>row.percent===null&&row.detail===''));
+});
+test('New load numbers alone do not rebuild the cards',()=>{
+  assert.equal(sameDevices(registeredDevices([entry(1,{metrics:load})]),registeredDevices([entry(1,{metrics:{...load,cpu:3}})])),true);
 });

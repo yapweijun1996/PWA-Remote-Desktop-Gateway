@@ -21,9 +21,11 @@ final class DeviceHub {
     interface Sink {void text(String json);void binary(ByteBuffer frame);void closed();
         /** The device was revoked while this session was live; the default treats it like any other close. */
         default void revoked(){closed();}}
-    static final Duration HANDSHAKE_TIMEOUT=Duration.ofSeconds(5), HEARTBEAT_STALE=Duration.ofSeconds(30), ENDING_TIMEOUT=Duration.ofSeconds(5);
+    static final Duration HANDSHAKE_TIMEOUT=Duration.ofSeconds(5), HEARTBEAT_STALE=Duration.ofSeconds(30), ENDING_TIMEOUT=Duration.ofSeconds(5), METRICS_STALE=Duration.ofSeconds(30);
     static final String PROTOCOL="rdg-device.v1";
-    static final int MAX_PENDING=16;
+    static final int MAX_PENDING=16, MAX_METRICS_TEXT=512;
+    /** {@code metrics:1} tells an agent that this gateway accepts load numbers; older agents read only {@code t}. */
+    static final String READY_MESSAGE="{\"t\":\"ready\",\"metrics\":1}";
     private static final SecureRandom RANDOM=new SecureRandom();
     private final DeviceRegistry registry;
     private final Clock clock;
@@ -33,6 +35,9 @@ final class DeviceHub {
     private final List<Sink> closedSinks=new ArrayList<>();
 
     DeviceHub(DeviceRegistry registry,Clock clock){this.registry=registry;this.clock=clock;}
+
+    /** What the launcher shows for one device: status and load from the same moment. {@code metrics} is null unless ONLINE and fresh. */
+    record Snapshot(String status,DeviceMetrics metrics,Long metricsAgeSeconds){}
 
     /** One controller's hold on a device. */
     final class Link {
@@ -60,6 +65,7 @@ final class DeviceHub {
     final class Connection {
         private final Channel channel;private final Instant opened=clock.instant();
         private String state="HELLO",deviceId;private byte[] nonce;private Sink sink;private Instant endingSince;
+        private DeviceMetrics metrics;private Instant metricsAt;   // kept on the connection, so a lost, replaced or revoked link takes them along
         private Connection(Channel channel){this.channel=channel;}
 
         void onMessage(String text) {
@@ -67,6 +73,7 @@ final class DeviceHub {
             synchronized(DeviceHub.this) {
                 if(state.equals("CLOSED")){/* already dropped: nothing more is read from it */}
                 else if(text==null||text.length()>(state.equals("SESSION")||state.equals("ENDING")?AgentPolicy.MAX_TEXT:4096)){drop();}
+                else if(live()&&acceptMetrics(text)){/* load numbers stay in the hub in every state */}
                 else if(state.equals("SESSION")&&!isControl(text))forward=sink;
                 else if(state.equals("ENDING")&&!isControl(text)){/* late traffic of the finished session: discarded */}
                 else control(text);
@@ -87,6 +94,17 @@ final class DeviceHub {
 
         /** Hub-level messages are tiny; everything else in a session belongs to the session protocol (docs/19). */
         private boolean isControl(String text){return text.length()<=32&&(text.contains("\"heartbeat\"")||text.contains("\"ended\""));}
+        private boolean live(){return state.equals("READY")||state.equals("SESSION")||state.equals("ENDING");}
+        /**
+         * True when the message is a metrics message. Decided by the parsed type, not by a text match: a clipboard text that
+         * mentions "metrics" belongs to the session. An invalid sample clears the last one but never ends a remote desktop.
+         */
+        private boolean acceptMetrics(String text) {
+            if(text.length()>MAX_METRICS_TEXT||!text.contains("\"metrics\""))return false;
+            JsonNode m;try{m=Config.JSON.readTree(text);}catch(Exception e){return false;}
+            if(m==null||!m.isObject()||!m.path("t").isTextual()||!m.path("t").textValue().equals("metrics"))return false;
+            metrics=DeviceMetrics.parse(m);metricsAt=metrics==null?null:clock.instant();return true;
+        }
         private void control(String text) {
             JsonNode m;try{m=Config.JSON.readTree(text);}catch(Exception e){drop();return;}
             String type=m==null||!m.isObject()?"":m.path("t").asText("");
@@ -98,10 +116,9 @@ final class DeviceHub {
                 byte[] signature;try{signature=Base64.getDecoder().decode(m.path("signature").asText());}catch(Exception e){drop();return;}
                 if(!registry.verify(deviceId,nonce,signature)){drop();return;}
                 Connection previous=ready.put(deviceId,this);if(previous!=null&&previous!=this)previous.drop();   // newest verified connection wins
-                pending.remove(this);heartbeats.put(deviceId,clock.instant());state="READY";channel.send("{\"t\":\"ready\"}");return;
+                pending.remove(this);heartbeats.put(deviceId,clock.instant());state="READY";channel.send(READY_MESSAGE);return;
             }
-            boolean live=state.equals("READY")||state.equals("SESSION")||state.equals("ENDING");
-            if(live&&type.equals("heartbeat")){if(registry.active(deviceId))heartbeats.put(deviceId,clock.instant());else drop();return;}
+            if(live()&&type.equals("heartbeat")){if(registry.active(deviceId))heartbeats.put(deviceId,clock.instant());else drop();return;}
             if(state.equals("ENDING")&&type.equals("ended")){state="READY";endingSince=null;return;}
             drop();   // anything else, including a message in the wrong state, ends the connection
         }
@@ -144,6 +161,14 @@ final class DeviceHub {
         if(!ready.containsKey(deviceId))return "UNKNOWN";
         Instant beat=heartbeats.get(deviceId);
         return beat!=null&&!beat.isBefore(clock.instant().minus(HEARTBEAT_STALE))?"ONLINE":"OFFLINE";
+    }
+
+    /** Age is measured with the gateway clock from the moment of arrival; the device's own clock is never used. */
+    synchronized Snapshot snapshot(String deviceId) {
+        String status=status(deviceId);Connection c=ready.get(deviceId);
+        if(!status.equals("ONLINE")||c.metrics==null)return new Snapshot(status,null,null);
+        long age=Math.max(0,Duration.between(c.metricsAt,clock.instant()).toSeconds());
+        return age>METRICS_STALE.toSeconds()?new Snapshot(status,null,null):new Snapshot(status,c.metrics,age);
     }
 
     /** Exclusive controller session on an ONLINE device. Fixed codes: AGENT_UNAVAILABLE, CONTROL_BUSY. */

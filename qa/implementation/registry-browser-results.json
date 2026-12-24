@@ -1,7 +1,7 @@
 {
   "status": "PASS",
-  "browser": "156.0.8078.4",
-  "build": "42b81df232d4e64b",
+  "browser": "160.0.8195.19",
+  "build": "0f0fc1cc28b4e128",
   "fixture": true,
   "registryTestDouble": true,
   "realMac": false,
@@ -14,6 +14,11 @@
     },
     {
       "test": "Listing: Online/Offline/Unknown as reported, malformed entries dropped, labels as text, no target fields",
+      "status": "PASS",
+      "level": "LOCAL_FIXTURE_WITH_REGISTRY_TEST_DOUBLE"
+    },
+    {
+      "test": "Load numbers: shown only for an Online device, Unknown when missing, updated in place, no overflow",
       "status": "PASS",
       "level": "LOCAL_FIXTURE_WITH_REGISTRY_TEST_DOUBLE"
     },

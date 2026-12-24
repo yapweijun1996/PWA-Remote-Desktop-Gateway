@@ -37,7 +37,7 @@ class DeviceHubTest {
     @Test void verifiedAgentBecomesOnlineThenOfflineWhenHeartbeatIsStale() throws Exception {
         var d=pair("o","Mac");assertEquals("UNKNOWN",hub.status(d.id()));
         var peer=new Peer();var c=connect(d,peer);
-        assertEquals("{\"t\":\"ready\"}",peer.received.get(1));assertEquals("ONLINE",hub.status(d.id()));
+        assertEquals("{\"t\":\"ready\",\"metrics\":1}",peer.received.get(1));assertEquals("ONLINE",hub.status(d.id()));
         clock.advance(DeviceHub.HEARTBEAT_STALE.toSeconds()+1);assertEquals("OFFLINE",hub.status(d.id()));
         c.onMessage("{\"t\":\"heartbeat\"}");assertEquals("ONLINE",hub.status(d.id()));
         c.onClose();assertEquals("UNKNOWN",hub.status(d.id()));
@@ -150,5 +150,47 @@ class DeviceHubTest {
         refused.onMessage("{\"t\":\"hello\",\"deviceId\":\"dev_000000000000000000000000\"}");assertTrue(extra.received.isEmpty());
         clock.advance(DeviceHub.HANDSHAKE_TIMEOUT.toSeconds()+1);hub.sweep();assertTrue(held.stream().allMatch(p->p.closed));
         var d=pair("o","Mac");var peer=new Peer();connect(d,peer);assertEquals("ONLINE",hub.status(d.id()));
+    }
+
+    static final String SAMPLE="{\"t\":\"metrics\",\"cpu\":42,\"gpu\":null,\"memUsed\":12,\"memTotal\":32,\"diskUsed\":182,\"diskTotal\":245}";
+
+    @Test void metricsAreShownOnlyWhileTheDeviceIsOnlineAndTheSampleIsFresh() throws Exception {
+        var d=pair("o","Mac");assertEquals(new DeviceHub.Snapshot("UNKNOWN",null,null),hub.snapshot(d.id()));
+        var peer=new Peer();var c=connect(d,peer);assertEquals(new DeviceHub.Snapshot("ONLINE",null,null),hub.snapshot(d.id()),"an agent that sends none");
+        c.onMessage(SAMPLE);clock.advance(7);
+        var now=hub.snapshot(d.id());assertEquals(7L,now.metricsAgeSeconds());assertEquals(new DeviceMetrics(42,null,12L,32L,182L,245L),now.metrics());
+        clock.advance(DeviceHub.METRICS_STALE.toSeconds()-6);c.onMessage("{\"t\":\"heartbeat\"}");
+        assertEquals(new DeviceHub.Snapshot("ONLINE",null,null),hub.snapshot(d.id()),"online, but the sample is too old");
+        c.onMessage(SAMPLE);clock.advance(DeviceHub.HEARTBEAT_STALE.toSeconds()+1);c.onMessage(SAMPLE);
+        assertEquals(new DeviceHub.Snapshot("OFFLINE",null,null),hub.snapshot(d.id()),"metrics are not a heartbeat");
+        c.onMessage("{\"t\":\"heartbeat\"}");assertNotNull(hub.snapshot(d.id()).metrics());
+        c.onClose();assertEquals(new DeviceHub.Snapshot("UNKNOWN",null,null),hub.snapshot(d.id()));
+        connect(d,new Peer());assertNull(hub.snapshot(d.id()).metrics(),"a new link starts without the old numbers");
+    }
+
+    @Test void metricsStayInTheHubDuringAndAfterASessionButSessionTextMentioningThemIsForwarded() throws Exception {
+        var d=pair("o","Mac");var peer=new Peer();var c=connect(d,peer);var sink=new Recorder();var link=hub.attach(d.id(),sink);
+        c.onMessage(SAMPLE);assertTrue(sink.texts.isEmpty());assertEquals(42,hub.snapshot(d.id()).metrics().cpu());
+        String clipboard="{\"t\":\"clipboard\",\"text\":\"metrics\"}";c.onMessage(clipboard);assertEquals(List.of(clipboard),sink.texts);
+        link.end();c.onMessage(SAMPLE.replace("42","43"));assertFalse(peer.closed);assertEquals(43,hub.snapshot(d.id()).metrics().cpu());
+        c.onMessage("{\"t\":\"ended\"}");assertEquals("ONLINE",hub.status(d.id()));assertEquals(0,sink.closed);
+    }
+
+    @Test void invalidMetricsClearTheLastSampleWithoutEndingTheSession() throws Exception {
+        var d=pair("o","Mac");var peer=new Peer();var c=connect(d,peer);var sink=new Recorder();hub.attach(d.id(),sink);
+        for(String bad:List.of(SAMPLE.replace("42","101"),SAMPLE.replace("42","-1"),SAMPLE.replace("42","4.5"),SAMPLE.replace("42","\"42\""),SAMPLE.replace("\"cpu\":42,",""),
+                SAMPLE.replace("\"cpu\"","\"host\":\"x\",\"cpu\""),SAMPLE.replace(":12",":33"),SAMPLE.replace(":245",":0").replace(":182",":0"),SAMPLE.replace(":245",":9007199254740992"),SAMPLE.replace(":12",":null"))) {
+            c.onMessage(SAMPLE);assertNotNull(hub.snapshot(d.id()).metrics());
+            c.onMessage(bad);assertNull(hub.snapshot(d.id()).metrics(),bad);assertFalse(peer.closed,bad);
+        }
+        assertTrue(sink.texts.isEmpty());assertEquals(0,sink.closed);
+    }
+
+    @Test void metricsBeforeTheHandshakeAreRefusedAndDevicesReplacementsAndRevocationsAreIsolated() throws Exception {
+        var early=new Peer();hub.open(early).onMessage(SAMPLE);assertTrue(early.closed);
+        var a=pair("o","MacA");var b=pair("o","MacB");var ca=connect(a,new Peer());connect(b,new Peer());
+        ca.onMessage(SAMPLE);assertNotNull(hub.snapshot(a.id()).metrics());assertNull(hub.snapshot(b.id()).metrics());
+        var next=connect(a,new Peer());assertNull(hub.snapshot(a.id()).metrics());ca.onMessage(SAMPLE);assertNull(hub.snapshot(a.id()).metrics(),"the replaced link is not read");
+        next.onMessage(SAMPLE);hub.revoke("o",a.id());assertEquals(new DeviceHub.Snapshot("UNKNOWN",null,null),hub.snapshot(a.id()));
     }
 }

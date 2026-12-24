@@ -154,6 +154,19 @@ label.check { flex-direction: row; align-items: flex-start; gap: 10px; min-heigh
 .device-status li[data-tone=unknown] { color: var(--muted); }
 .device-status li[data-tone] strong { color: var(--ink); }
 .device-status svg { width: 18px; height: 18px; }
+.device-metrics { margin: 0 0 12px; }
+.device-metrics dl { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px; margin: 0; }
+.device-metrics dl > div { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 4px 8px; min-width: 0; align-content: start; }
+.device-metrics dt { font-size: 13px; color: var(--muted); }
+.device-metrics dd { display: grid; margin: 0; text-align: right; }
+.device-metrics dd strong { font-size: 15px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.device-metrics dd small { grid-row: 3; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.metric-bar { grid-column: 1 / -1; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.metric-bar > span { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
+.device-metrics [data-level=high] .metric-bar > span { background: var(--warn); }
+.device-metrics [data-level=high] strong { color: var(--warn); }
+.device-metrics [data-level=unknown] strong { color: var(--muted); font-weight: 500; }
+.device .metrics-time { margin: 8px 0 0; font-size: 12px; color: var(--muted); }
 .device-engines { font-size: 13px; margin: 0 0 8px; }
 .column-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .column-head .section-label { margin: 0; font-size: 12px; }
