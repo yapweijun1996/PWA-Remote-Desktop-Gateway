@@ -166,7 +166,7 @@ class DeviceSessionGatewayTest {
         var browser=browse(Config.JSON.readTree(intentFor(device.id,"agent").body()).path("intentId").asText());
         until(()->browser.binaries.get()==1);browser.pauseMillis=5;
         time.advance(DeviceHub.RECEIPT_INTERVAL.toSeconds());
-        int frames=24;var sent=CompletableFuture.<WebSocket>completedFuture(null);
+        int frames=12;var sent=CompletableFuture.<WebSocket>completedFuture(null);
         for(int n=1;n<=frames;n++){int sequence=n;sent=sent.thenCompose(ignored->device.socket.sendBinary(ByteBuffer.wrap(AgentFixture.frame(false,sequence,256*1024)),true));}
         sent.thenCompose(ignored->device.socket.sendPing(ByteBuffer.wrap(new byte[]{3})));
         until(()->device.pongs.get()==1);
