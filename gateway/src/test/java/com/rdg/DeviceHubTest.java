@@ -114,6 +114,26 @@ class DeviceHubTest {
         assertTrue(peer.closed);assertEquals("UNKNOWN",hub.status(d.id()));
     }
 
+    /** A slow browser delays everything behind the video on the device's socket, its ping included; the receipt goes the other way. */
+    @Test void deliveredSessionTrafficIsAcknowledgedAtABoundedRateAndSilenceNeverIs() throws Exception {
+        String alive="{\"t\":\"alive\"}";var d=pair("o","Mac");var peer=new Peer();var c=connect(d,peer);
+        java.util.function.LongSupplier receipts=()->peer.received.stream().filter(alive::equals).count();
+        clock.advance(60);c.onMessage("{\"t\":\"heartbeat\"}");assertEquals(0,receipts.getAsLong(),"an idle device is not acknowledged: its pings are answered");
+        var seen=new ArrayList<Long>();
+        var link=hub.attach(d.id(),new DeviceHub.Sink() {
+            public void text(String json){}
+            public void binary(java.nio.ByteBuffer frame){seen.add(receipts.getAsLong());}
+            public void closed(){}
+        });
+        c.onBinary(java.nio.ByteBuffer.allocate(20));assertEquals(0,receipts.getAsLong(),"none at the start of a session");
+        clock.advance(DeviceHub.RECEIPT_INTERVAL.toSeconds());assertEquals(0,receipts.getAsLong(),"time alone sends nothing, so a dead link stays silent");
+        c.onBinary(java.nio.ByteBuffer.allocate(20));assertEquals(1,receipts.getAsLong());assertEquals(List.of(0L,0L),seen,"only after the browser has taken the message");
+        for(int n=0;n<100;n++)c.onBinary(java.nio.ByteBuffer.allocate(20));assertEquals(1,receipts.getAsLong(),"not one per frame");
+        clock.advance(DeviceHub.RECEIPT_INTERVAL.toSeconds());c.onMessage("{\"t\":\"status\",\"secureInput\":false,\"sent\":1}");assertEquals(2,receipts.getAsLong(),"text counts too");
+        clock.advance(DeviceHub.RECEIPT_INTERVAL.toSeconds());link.end();c.onBinary(java.nio.ByteBuffer.allocate(20));
+        assertEquals(2,receipts.getAsLong(),"nothing after the end of the session");assertEquals("{\"t\":\"end\"}",peer.received.get(peer.received.size()-1));
+    }
+
     @Test void sessionTrafficOutsideASessionIsAViolationAndDeviceLossClosesTheSink() throws Exception {
         var d=pair("o","Mac");var peer=new Peer();var c=connect(d,peer);
         c.onBinary(java.nio.ByteBuffer.allocate(20));assertTrue(peer.closed,"video with no controller attached");
