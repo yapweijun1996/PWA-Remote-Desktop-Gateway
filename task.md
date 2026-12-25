@@ -22,7 +22,37 @@ M0–M2 of the multi-device mode are implemented and reviewed. They were live on
    - Before installing: have a tested second way to see that Mac's screen. The new build loses Screen Recording and Accessibility, and so does going back to the old one; only the owner can grant them, with the Mac's password.
    - Done when the card shows CPU, GPU, RAM and SSD, and a desktop session opens and accepts input.
 6. **Deploy the gateway fixes that are only in source** (`2d6f5e6`: session deadlock, clock, cancelled session; see `context.md`, "Known limits"). The second Mac runs `48cd1c9`, the Ubuntu guest `e2aa0db`. Do this before one gateway serves two Macs: two Macs in session could hang it. Steps: [docs/12](docs/12_OPERATIONS_AND_RECOVERY.md).
+   - Done when the fix runs on the live gateway, a desktop session opens, End pressed right after Connect (several times) never makes the next Connect answer `CONTROL_BUSY`, and the Mac comes back after its network was off during a session. The faults need rare timing, so this shows that the release works, not that each fault is gone; for that there are the seven tests in `2d6f5e6`.
+   - **BLOCKED** until the owner approves the deployment.
 7. **Try in real use what release 1.6.1 could only simulate** (added 2026-12-25): an expired Cloudflare sign-in and a gateway that stays silent for longer. Also open: a desktop session opened from the new page, and a phone over mobile data.
+
+## Open findings of the code review of 2026-12-25
+The review of `dd770fb` found 15 problems. Three are fixed (item 6); these 12 are open. "Loopback" means reproduced on one computer with stand-in devices at `dd770fb`; "code reading" means that nobody has seen it happen. All 12 were looked up again in the code of `de3fca8`, not measured again. None can be set off from outside: it takes a signed-in browser, a paired Mac or a network fault.
+
+Gateway, for the next gateway release:
+
+| Where | What goes wrong | Seen | Idea for the fix |
+| --- | --- | --- | --- |
+| `DeviceHub.isControl` | With clipboard sharing on, copying the word `ended` or `heartbeat` on the Mac ends the session and drops the Mac's link until the agent dials in again | Loopback | Parse the message and compare only its `t` field |
+| `AgentPolicy.text` | Pasting text with half an emoji (an unpaired surrogate) drops the Mac's link | Loopback, not from a real browser | Refuse unpaired surrogates |
+| `Sessions.endDesktop`, `Desktop.end` | Ending the session of a very slow viewer from another tab, or by signing out, holds up every signed-in request: 4 s at 200 kbit/s. The browser's socket also closes before the session leaves the list, so `/api/session` can say `activeDesktop: true` a little too long (length not measured) | Loopback | End the desktop after releasing the `Sessions` lock, as `tick()` does |
+| `DeviceEndpoint.onOpen` | When one Mac stops reading, closing its link freezes the sessions of all Macs on that gateway for 3 to 5 s | Loopback | Close with `VIOLATED_POLICY`, as the channel's own `close()` does; 0.05 s in a trial |
+| `DeviceHub.sweep` | The Mac has 5 s to confirm the end of a session. With a slow upload the confirmation waits behind video, so a healthy Mac is dropped and returns seconds later | Loopback, with more waiting video than expected in real use | Restart the 5 s while late video arrives, up to a fixed total |
+| `DeviceHub.status` | While somebody watches over a slow network, other browsers can show the Mac as Offline for some seconds | Loopback: 12 s | Count delivered session traffic as a heartbeat, and adjust ONLINE in `docs/08` |
+
+Mac agent. Every new build needs both macOS permissions again, so fix these before the agent of item 5 is installed; the one built from `48cd1c9` still has all three:
+
+| Where | What goes wrong | Seen | Idea for the fix |
+| --- | --- | --- | --- |
+| `Dialer.connect` | When the network goes silent before the WebSocket is up, the agent waits without a limit, and the Mac can stay offline until the agent restarts | Loopback: still waiting after 60 s | Start the handshake deadline at `connection.start` |
+| `Capture.start` | End right after Connect can leave the Mac capturing its own screen until the agent restarts. The pictures do not leave the Mac | Code reading; macOS may stop it by itself | Remember the stop, and stop the capture as soon as its start returns |
+| `encoderTimeout` in `Server.swift`, `AgentRelay.handshake` | The agent gives each of its three video encoders 5 s, but the gateway waits 5 s in all. If the first encoder hangs, the others never get a turn, and the page only shows `AGENT_AUTH_FAILED` | Code reading | Keep the three attempts together below the gateway's limit, and give this timeout its own code |
+
+Tests that pass without checking what their names say:
+
+- `DeviceHubTest.deliveredSessionTrafficIsAcknowledgedAtABoundedRateAndSilenceNeverIs`: call `hub.sweep()` after the clock moves. Today a receipt sent by the timer would go unnoticed.
+- `agent/macos/test/dialer-liveness.mjs`, last step: set `holdPongs` back to `false` and wait for an answered ping before `silent = true`. Today it passes even without the silence.
+- `DeviceSessionGatewayTest.aSlowViewerDelaysThePongButTheDeviceIsToldTheLinkIsAlive`: stop the viewer completely, with a gate as in `AgentGatewayIntegrationTest`. Today it passes with a fast viewer too.
 
 ## Small cleanups
 - Some help texts in `web/src/i18n.mjs` still say "Mac" when the gateway's computer runs Linux, for example `credential.help`.

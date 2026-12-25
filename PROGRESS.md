@@ -14,7 +14,7 @@ Later the same day; the CI run of the merge `de3fca8`, which holds all of it, pa
 - `6a4f07f`: PWA 1.6.0, the redesigned launcher.
 - `48cd1c9`: PWA 1.6.1. The launcher tells an ended access, an expired sign-in and a silent gateway apart and no longer blames the agent for them. Like 1.6.0 it was pushed with `[skip ci]` after all local checks.
 - Both releases went live on the second Mac: three replacements of its gateway container, about 1 s without an answer each. Record: `docs/20`; steps: `docs/12`.
-- `65210b4`: gateway fixes for two Macs in session, a clock set back and a session cancelled while connecting. On no live gateway yet (`task.md`).
+- `65210b4`: gateway fixes for two Macs in session, a clock set back and a session cancelled while connecting (`2d6f5e6`), all found in a code review of `dd770fb`. Their seven tests fail on the old code and pass on the new. With stand-in devices on loopback the deadlock was gone in nine attempts, and the slowest request while a Mac dialled in again took 0.67 s instead of 4.7 s. Not tried with a real Mac, browser or Cloudflare, and on no live gateway yet. The other 12 findings of the review are open (`task.md`).
 - Checked for `de3fca8` on the second Mac: web 293 passed; gateway 233 run, 0 failed, 1 skipped; browser suites main 26, agent 13, registry 15, connect and login passed. Run in two groups of three, because the machine was busy.
 
 Load numbers and release `48cd1c9` (1.6.1):
@@ -36,6 +36,9 @@ Lessons:
 - A merge without conflict marks can still be wrong. Two branches had both added the helper `unknownDevices`, and the merged file exported it twice. Read the merged files and run all checks again, not only those of the own change.
 - A check that grows can hit the product's own limits, and then fails at a later step with a misleading message (ten access verifications a minute, `context.md`). Test such a limit on purpose, as the last step.
 - A sign-in page is no proof that a gateway runs behind it. `docs/21` still sent people to an address without a tunnel; `docs/12` now has a check that tells the two apart.
+- In Tomcat, closing a WebSocket runs its close handler on the same thread, before `close()` returns. While a shared lock is held, only note that a session ended, and tell the others after the lock is released (`DeviceHub.flush`). A fake socket in a test must call the handler from `close()` too, or it hides the fault.
+- When a test fails after a merge, run the old and the new code at the same time under the same load, and let the test print the errors it swallows. Two Java tests failed that way on this day, and both causes were older than the merge. Reruns that pass prove nothing about a rare failure.
+- `git merge-tree --write-tree main BRANCH` prints the tree that a merge will give, so that exact result can be tested before `main` changes. A folder with the same hash in two commits (`git rev-parse COMMIT:gateway`) holds the same code; its earlier test results still count if the other folders those tests use are the same as well.
 
 ## Multi-device mode — 2026-12-02
 

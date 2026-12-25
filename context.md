@@ -22,7 +22,7 @@ A browser (PWA) remote desktop for the owner's Macs: vanilla JavaScript client, 
 - **Not started:** Linux agent, Windows agent, signed installer and hardening (M3 to M5).
 - CI: `.github/workflows/ci.yml` runs the tests and the build on push and pull request. It does not run artifact, browser or device checks. `scripts/maven.sh` retries the Maven download on 429, 5xx and timeouts for up to two minutes; a longer rate limit still fails the run, so rerun it. See the Actions tab for results.
 
-Open work and owner decisions: `task.md`.
+Open work, open review findings and owner decisions: `task.md`.
 
 ## Known limits and open issues
 Fixes made on 2026-12-22 run only on the second Mac. There the owner opened its desktop from a browser through the agent; the fixes themselves were not tried one by one, and nothing was tried against a real `guacd`. They cover keyboard input (stuck V, long commits), `BLOCKED` for registered devices, the VNC input lock, the Mac agent liveness deadline, audit events and the trusted-device check. If the first Mac is used again, its agent must be rebuilt for the agent fix, and then needs Screen Recording and Accessibility granted again.
@@ -33,14 +33,15 @@ The slow-viewer receipt (2026-12-25) runs on the second Mac's gateway since the 
 - Soft-keyboard input is limited to 250 characters per second; a longer commit is rejected whole (`SOFT_TEXT_MAX_PER_SECOND` in `web/src/input.mjs`).
 - Under `BLOCKED`, only desktop sessions are refused. Pairing, device dial-in and listing still work; whether they should is an owner decision.
 - The Mac agent drops a link on which it hears nothing for 15 s after a ping. With a slow viewer the pong is late, so the gateway sends a receipt (`alive`) during a session; an agent with the deadline needs a gateway with the receipt. Reproduced and fixed on loopback only, with 2 to 4 MiB of buffering added to stand in for a tunnel; not measured through Cloudflare.
-- A viewer so slow that one browser write takes over 5 s is still disconnected by the gateway (seen on loopback at 500 kbit/s and below with a 4 Mbit/s stream); the Mac stays online.
+- A viewer so slow that one browser write takes over 5 s is still disconnected by the gateway (seen on loopback at 500 kbit/s and below with a 4 Mbit/s stream); the Mac stays online if it can confirm the end of the session within 5 s (`DeviceHub.sweep` in `task.md`).
 - Fixed on `main` on 2026-12-25 (`2d6f5e6`), but on no live gateway yet, and checked only on loopback with stand-in devices: two Macs in session could deadlock their gateway when one dialled in again while the other session ended (so deploy the fix before one gateway serves two Macs); a gateway clock that was set back paused the receipts; a session cancelled while connecting left the Mac sending video.
 - The browser checks have fixed time limits (10 s to start the fixture in `scripts/test-browser.sh`, 8 s for some steps). On a busy machine they end as "Fixture failed to start" or "Timed out". That means not tested: rerun the suite alone.
 - A key repeat of a held Command+V is not intercepted (code reading, not tested).
 - Trusted-device store: a denied check rolls back the deletion of expired records, so turning the clock back could make one valid again.
 - `contracts/openapi.yaml` and `docs/04` do not describe the anonymous records or `deviceId` in `/api/history`; `docs/08` does.
 - `test:browser` failed once on 2026-12-25 at "Generic offline page", while six suites ran at the same time. Cause unknown. The check now waits up to 5 s for the page and reports which page was shown; since then it passed in every run, also under that load.
-- `DeviceSessionGatewayTest` can time out in `Device.connect` on a busy machine. Cause: the test's fake device sends its `proof` while its `hello` send is still pending, the JDK WebSocket refuses it (`Send pending`), and the fixture ignores that error. Reproduced on 2026-12-25 with the code of `main` (5 of 839 handshakes) and of the load-number branch (2 of 1121). The fixture is not fixed yet; the real agent does not use this code.
+- `DeviceSessionGatewayTest` can time out in `Device.connect` on a busy machine. Cause: the test's fake device sends its `proof` while its `hello` send is still pending, the JDK WebSocket refuses it (`Send pending`), and the fixture ignores that error. Reproduced on 2026-12-25 with the code of `main` (5 of 839 handshakes) and of the load-number branch (2 of 1121). The fixture is not fixed yet; the real agent does not use this code. A fixture that sends `proof` only after `hello` has gone out passed every run in a scratch copy.
+- `DeviceSessionGatewayTest.intentsAreRefusedForForeignUnknownOfflineAndWrongBackendDevices` can fail on a busy machine where it expects `activeDesktop: false` right after a session closed (seen once on 2026-12-25). Cause: the gateway closes the browser's socket before it removes the session (`Desktop.end` in `task.md`). That order is older than the fixes of that day.
 - Run `RealAgentDialTest` (`RDG_AGENT_BINARY`) on its own: in one JVM with the gateway tests it starts the JDK HTTP client before they allow the `Host` header, and they fail.
 
 ## Code map
@@ -75,6 +76,8 @@ npm run build:web       # needed before the Java tests
 npm run test:gateway    # Java tests; JDK 17, downloads Maven on first use
 npm run build           # web and gateway, with dependency verification
 ```
+
+`npm test` and `npm run verify` read an old revision from the Git history. In a shallow clone, or in an export without `.git`, they fail although nothing is wrong (tried on 2026-12-25).
 
 Browser checks are not in CI: `npm run test:browser`, `test:agent-browser`, `test:registry-browser`, `test:connect-browser` and `test:login-browser`. They need `RDG_PLAYWRIGHT_MODULE` (path of a `playwright-core` module) and `RDG_TEST_CHROMIUM` (path of a Chromium binary), and all but `test:connect-browser` need Java 17. Without a local Java, a `java` wrapper first in `PATH` that runs the `maven:3.9-eclipse-temurin-17` image (repository mounted at the same path, host network) is enough for them and for `test:gateway`; tried with Colima. `test:connect-browser` uses the existing `web/dist` (run `npm run build:web` first); the others rebuild it, so run several at once only from separate copies, with a different `RDG_FIXTURE_PORT` for the first three. Run all five after a UI change: `test:connect-browser` failed unnoticed from `c2d48d0` (2026-10-21) to 2026-12-25 because it still expected the old phone layout.
 
