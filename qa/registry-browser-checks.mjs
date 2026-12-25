@@ -4,6 +4,7 @@
  * session is redirected to the fixture's local agent peer. It proves the page's behaviour only. The gateway's own registry,
  * pairing and routing are proved by the Java suites and by the recorded live rehearsal, not by this file.
  */
+import https from 'node:https';
 import {createRequire} from 'node:module';
 import {readFileSync,mkdirSync} from 'node:fs';
 import {writeArtifact} from '../scripts/atomic-artifact.mjs';
@@ -24,23 +25,33 @@ const until=async(condition,name,ms=8000)=>{const end=Date.now()+ms;while(Date.n
 const id=n=>'dev_'+String(n).padStart(24,'0');
 
 // ---- registry test double -------------------------------------------------------------------------------------------
-const double={enabled:false,listFails:false,devices:[],pairing:{ttlMs:600000,status:201,code:'ABCDE23456'},local:undefined,localOs:undefined,localFails:false,pairingBodies:[],revoked:[],intentBodies:[],revokeSocket:false};
+const double={enabled:false,listFails:false,silent:false,listings:0,devices:[],pairing:{ttlMs:600000,status:201,code:'ABCDE23456'},local:undefined,localOs:undefined,localFails:false,pairingBodies:[],revoked:[],intentBodies:[],revokeSocket:false};
 let localId=null;
 const json=(route,status,body)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(body)});
-await page.route('**/api/diagnostics',async route=>{const response=await route.fetch(),body=await response.json();if(double.enabled)body.deviceRegistryEnabled=true;await json(route,200,body);});
-await page.route('**/api/devices',async route=>{const response=await route.fetch(),body=await response.json();localId=body[0].id;if(double.localFails)return json(route,503,{code:'UNAVAILABLE'});if(double.local!==undefined)body[0].metrics=double.local;if(double.localOs)body[0].targetOs=double.localOs;await json(route,200,body);});
-await page.route('**/api/registry/devices',route=>double.listFails?json(route,503,{code:'REGISTRY_UNAVAILABLE'}):json(route,200,double.devices));
-await page.route('**/api/registry/devices/*',route=>{
+const noAnswer=route=>route.fulfill({status:502,contentType:'text/html',body:'<html>Bad gateway</html>'});
+// The gateway refuses a session it no longer knows before any route is reached: the doubles let the real gateway decide that first.
+const refused=async route=>{const session=await route.fetch({url:url+'/api/session',method:'GET',postData:undefined});if(session.status()===200)return false;await route.fulfill({response:session});return true;};
+await context.route('**/api/diagnostics',async route=>{if(await refused(route))return;const response=await route.fetch(),body=await response.json();if(double.enabled)body.deviceRegistryEnabled=true;await json(route,200,body);});
+await context.route('**/api/devices',async route=>{
+  if(double.silent)return noAnswer(route);if(await refused(route))return;
+  const response=await route.fetch(),body=await response.json();localId=body[0].id;if(double.localFails)return json(route,503,{code:'UNAVAILABLE'});if(double.local!==undefined)body[0].metrics=double.local;if(double.localOs)body[0].targetOs=double.localOs;await json(route,200,body);
+});
+await context.route('**/api/registry/devices',async route=>{
+  double.listings++;if(double.silent)return noAnswer(route);if(await refused(route))return;
+  return double.listFails?json(route,503,{code:'REGISTRY_UNAVAILABLE'}):json(route,200,double.devices);
+});
+await context.route('**/api/registry/devices/*',route=>{
   if(route.request().method()!=='DELETE')return json(route,404,{code:'NOT_FOUND'});
   const target=route.request().url().split('/').pop();double.revoked.push(target);double.devices=double.devices.filter(device=>device.id!==target);return json(route,200,{revoked:true});
 });
-await page.route('**/api/registry/pairing-codes',route=>{
+await context.route('**/api/registry/pairing-codes',async route=>{
+  if(await refused(route))return;
   double.pairingBodies.push(route.request().postDataJSON());
   if(double.pairing.status!==201)return json(route,double.pairing.status,{code:double.pairing.failure});
   return json(route,201,{code:double.pairing.code,expiresAt:new Date(Date.now()+double.pairing.ttlMs).toISOString()});
 });
 // A registered device's intent is recorded as the page sent it, then pointed at the fixture's local agent peer.
-await page.route('**/api/connect-intents',route=>{
+await context.route('**/api/connect-intents',route=>{
   const body=route.request().postDataJSON();double.intentBodies.push(body);
   if(String(body.deviceId).startsWith('dev_'))return route.continue({postData:JSON.stringify({...body,deviceId:localId})});
   return route.continue();
@@ -105,6 +116,7 @@ try {
   check((await card('Office Mac').locator('.device-status strong').innerText())==='Online','A device the gateway reports ONLINE shows Online');
   check((await card('Lab Mac').locator('.device-status strong').innerText())==='Unknown','An unrecognised status shows Unknown, never Online');
   check(await card('Lab Mac').locator('.device-choice').isDisabled(),'An Unknown device cannot be chosen');
+  check((await card('Lab Mac').locator('.device-reason').innerText()).includes('agent is not connected'),'An Unknown state reported by the gateway names the missing agent');
   const hostile=page.locator('#deviceList .device.registered').nth(1);
   check((await hostile.locator('h3').innerText()).includes('<img')&&await hostile.locator('h3 img').count()===0&&!await page.evaluate(()=>window.__xss),'A label is shown as text, never as markup');
   check((await hostile.locator('.device-status strong').innerText())==='Offline'&&await hostile.locator('.device-choice').isDisabled(),'An Offline device cannot be chosen');
@@ -164,6 +176,7 @@ try {
   await until(async()=>(await card('Office Mac').locator('.device-status strong').innerText())==='Unknown','failed poll shows Unknown',14000);
   check((await page.locator('#deviceList .device.registered .device-status strong').allInnerTexts()).every(text=>text==='Unknown'),'A failed listing shows every device as Unknown, never a stale Online');
   check(await page.locator('#deviceList .device.registered .device-metrics').count()===0,'A failed listing takes the load numbers off the page');
+  check((await page.locator('#deviceList .device.registered .device-reason').allInnerTexts()).every(text=>text==='The state could not be checked. Trying again.'),'A failed listing says that the check failed and claims nothing about the agents');
   double.listFails=false;await refresh();
   check((await card('Office Mac').locator('.device-status strong').innerText())==='Online','A manual refresh shows the reported state again');
   pass('Polling: status follows the gateway within the poll interval; a failed listing shows Unknown');
@@ -242,11 +255,90 @@ try {
   await page.locator('#addDeviceDialog [data-close]').click();
   pass('Phone width: no horizontal overflow, 44px tap target, main action always on screen');
 
+  // ---- why nothing can be opened: ended session, silent gateway, expired sign-in ------------------------------------
+  // A second page with its own clock, so no check waits for a poll. The first page would share the session and the counters.
+  await page.goto('about:blank');double.devices=[{id:id(1),label:'Office Mac',targetOs:'macos',status:'ONLINE'}];double.enabled=false;double.local=hostLoad(22);
+  const visit=await context.newPage();visit.on('pageerror',error=>errors.push(error.message));await visit.clock.install();
+  let csrf=null,followed=0;
+  visit.on('response',async response=>{if(response.url().endsWith('/api/session/bootstrap')&&response.ok())csrf=(await response.json()).csrfToken;});
+  context.on('request',request=>{if(request.url().includes('sign-in.invalid'))followed++;});
+  const reach=(value,why)=>visit.waitForFunction(value=>document.getElementById('status').dataset.state===value,value,{timeout:8000}).catch(()=>{throw new Error(`Timed out: ${why} (${value})`);});
+  const nextPoll=()=>visit.clock.runFor(10500),noticeText=()=>visit.locator('#notice').innerText(),bodyText=()=>visit.locator('body').innerText();
+  const settled=async why=>{await reach('READY',why);await visit.waitForLoadState('networkidle');};
+  // The browser keeps its cookie but the real gateway no longer knows it: exactly what a restarted gateway leaves behind.
+  const endSession=async()=>{
+    const cookie=(await context.cookies(url)).find(item=>item.name==='__Host-rdg');
+    const status=await new Promise((resolve,reject)=>{const request=https.request(url+'/api/session',{method:'DELETE',rejectUnauthorized:false,headers:{Cookie:`__Host-rdg=${cookie.value}`,Origin:url,'X-RDG-CSRF':csrf}},response=>{response.resume();resolve(response.statusCode);});request.on('error',reject);request.end();});
+    check(status===204,'The fixture gateway ended the session');
+  };
+  const accessEnded=async why=>{
+    await reach('REAUTH_REQUIRED',why);const text=await noticeText();
+    check(text.startsWith('Your access has ended')&&text.includes('one hour')&&text.includes('gateway restarts'),why+': the notice says that access ended, and when that happens');
+    check(await visit.locator('#reauth').isVisible()&&await visit.locator('#deviceList .device').count()===0&&await visit.locator('dialog[open]').count()===0,why+': one step is offered and no device state is left');
+    check(!/agent is not connected|Try again\./.test(await bodyText()),why+': the agent is not blamed and no useless retry is suggested');
+  };
+  await visit.goto(url);await settled('second page');
+  check(await visit.locator('#connectFacts').isVisible(),'A gateway that answers is called reachable');
+  double.silent=true;await nextPoll();await reach('UNKNOWN','silent gateway without a registry');
+  check((await noticeText())==='The gateway is not answering. This page keeps checking.'&&await visit.locator('#connectFacts').isHidden()&&await noLoad(visit.locator('#deviceList .device').first()),'A silent gateway is not called reachable and shows no load');
+  double.silent=false;await nextPoll();await reach('READY','gateway without a registry answers again');
+  check(await visit.locator('#connectFacts').isVisible(),'It is called reachable again once it answers');
+  double.enabled=true;double.local=undefined;await visit.locator('#refreshDevices').click();await visit.locator('.device.registered').waitFor();
+  await endSession();await nextPoll();await accessEnded('Poll');
+  const listings=double.listings;await visit.clock.runFor(31000);
+  check(double.listings===listings,'The page stops asking until access is verified again');
+  await visit.locator('#reauth').click();await settled('verified again');
+  check(await visit.locator('.device.registered .device-status strong').innerText()==='Online','One click brings the devices back, without a page load');
+  for(const [name,act] of [
+    ['Open desktop',()=>visit.locator('#connect').click()],
+    ['Return to the tab',()=>visit.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')))],
+    ['Add device',async()=>{await visit.locator('#addDevice').click();await visit.locator('#newDeviceLabel').fill('Studio Mac');await visit.locator('#createPairing').click();}]]){
+    await visit.locator('#consent').check();await endSession();await act();await accessEnded(name);
+    await visit.locator('#reauth').click();await settled('verified again after '+name);
+  }
+  pass('Ended session: every way to notice it says so, stops asking and recovers with one click; the agent is never blamed; a launcher without a registry names a silent gateway too');
+
+  const reason=visit.locator('.device.registered .device-reason');
+  double.listFails=true;await nextPoll();await reason.waitFor();
+  check(await visit.locator('#status').innerText()==='READY'&&(await noticeText()).startsWith('Access verified'),'A gateway that answers with a failure is itself not in doubt');
+  double.listFails=false;double.silent=true;await nextPoll();await reach('UNKNOWN','silent gateway');
+  check(await reason.innerText()==='The state could not be checked. Trying again.'&&await visit.locator('#connect').isDisabled(),'A gateway that does not answer proves nothing about the agent');
+  check((await noticeText()).startsWith('The gateway is not answering')&&await visit.locator('#reauth').isHidden(),'The silent gateway is named and nothing has to be clicked');
+  // On a phone the routine line is only read out; this one has to be seen.
+  const size=visit.viewportSize(),lineHeight=async()=>(await visit.locator('.access-notice').boundingBox()).height;
+  await visit.setViewportSize({width:390,height:844});check(await lineHeight()>=16,'A phone shows that the gateway does not answer');
+  double.silent=false;await nextPoll();await reach('READY','gateway answers again');
+  check(await visit.locator('.device.registered .device-status strong').innerText()==='Online','The page recovers by itself once the gateway answers');
+  check(await lineHeight()<=1,'A phone keeps the routine guidance out of the way');await visit.setViewportSize(size);
+  double.silent=true;await nextPoll();await reach('UNKNOWN','gateway restarting');
+  await endSession();double.silent=false;await visit.locator('#refreshDevices').click();await accessEnded('Refresh after a restart');
+  await visit.locator('#reauth').click();await settled('verified again after a restart');
+  await visit.route('**/api/clipboard-consent',route=>route.fulfill({status:502,contentType:'text/html',body:'<html>Bad gateway</html>'}));
+  await visit.locator('#consent').check();await visit.locator('#connect').click();await reach('ERROR','open without an answer');
+  check((await noticeText())==='The gateway is not answering. Try again in a moment.','Opening a desktop names the silent gateway, not the access');
+  await visit.unroute('**/api/clipboard-consent');
+  pass('Silent gateway: its state and the devices are Unknown with the honest reason, and the page recovers by itself; after a restart it says that access ended');
+
+  await visit.route('**/api/**',route=>route.fulfill({status:302,headers:{location:'https://sign-in.invalid/'}}));
+  await nextPoll();await reach('AUTH_REQUIRED','expired sign-in');
+  check((await noticeText()).startsWith('Your Cloudflare Access sign-in has expired')&&await visit.locator('#deviceList .device').count()===0,'An expired sign-in in front of the gateway is named');
+  check(followed===0,'The redirect to the sign-in is never followed by a page request');
+  await visit.unroute('**/api/**');await Promise.all([visit.waitForEvent('load'),visit.locator('#reauth').click()]);await settled('page loaded again');
+  check(await visit.locator('.device.registered .device-status strong').innerText()==='Online','The button loads the page, the only way to reach the sign-in');
+  pass('Expired sign-in: named as such, the redirect is not followed and the button loads the page');
+
+  // The gateway itself allows ten verifications a minute. Its refusal after that is no failed access.
+  const shownState=()=>visit.evaluate(()=>document.getElementById('status').dataset.state);
+  for(let left=11;left>0&&await shownState()!=='AUTH_REQUIRED';left--){await visit.reload();await visit.waitForFunction(()=>['READY','AUTH_REQUIRED'].includes(document.getElementById('status').dataset.state));}
+  check((await noticeText()).startsWith('Too many attempts')&&await visit.locator('#reauth').isVisible(),'Too many verifications are named as such');
+  pass('Too many verifications: the refusal of the gateway asks to wait, not to sign in again');
+
   check(errors.length===0,'Browser JavaScript errors: '+errors.join(';'));check(consoleErrors===0,'Unexpected console errors: '+consoleErrors);
   await writeArtifact('qa/implementation/registry-browser-results.json',JSON.stringify({status:'PASS',browser:browser.version(),build:JSON.parse(readFileSync('web/dist/build.json','utf8')).build,fixture:true,registryTestDouble:true,realMac:false,realAgent:false,results,errors,consoleErrors},null,2)+'\n');
   console.log(JSON.stringify({browser:browser.version(),passed:results.length,errors:errors.length}));
 }catch(error){
-  await page.screenshot({path:'output/playwright/registry-browser-failure.png',fullPage:true}).catch(()=>{});
-  console.error(JSON.stringify({failure:error.message,passed:results.map(result=>result.test),state:await page.locator('#status').innerText().catch(()=>null),notice:await page.locator('#notice').innerText().catch(()=>null),errors}));
+  const shown=context.pages().at(-1);
+  await shown.screenshot({path:'output/playwright/registry-browser-failure.png',fullPage:true}).catch(()=>{});
+  console.error(JSON.stringify({failure:error.message,passed:results.map(result=>result.test),state:await shown.locator('#status').innerText().catch(()=>null),notice:await shown.locator('#notice').innerText().catch(()=>null),errors}));
   throw error;
 }finally{await browser.close();}

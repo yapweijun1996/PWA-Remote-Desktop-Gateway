@@ -1,7 +1,7 @@
 {
   "status": "PASS",
-  "browser": "160.0.8195.19",
-  "build": "487ae9531bba4b45",
+  "browser": "153.0.8010.12",
+  "build": "a54be621bd0bc2da",
   "fixture": true,
   "registryTestDouble": true,
   "realMac": false,
@@ -59,6 +59,26 @@
     },
     {
       "test": "Phone width: no horizontal overflow, 44px tap target, main action always on screen",
+      "status": "PASS",
+      "level": "LOCAL_FIXTURE_WITH_REGISTRY_TEST_DOUBLE"
+    },
+    {
+      "test": "Ended session: every way to notice it says so, stops asking and recovers with one click; the agent is never blamed; a launcher without a registry names a silent gateway too",
+      "status": "PASS",
+      "level": "LOCAL_FIXTURE_WITH_REGISTRY_TEST_DOUBLE"
+    },
+    {
+      "test": "Silent gateway: its state and the devices are Unknown with the honest reason, and the page recovers by itself; after a restart it says that access ended",
+      "status": "PASS",
+      "level": "LOCAL_FIXTURE_WITH_REGISTRY_TEST_DOUBLE"
+    },
+    {
+      "test": "Expired sign-in: named as such, the redirect is not followed and the button loads the page",
+      "status": "PASS",
+      "level": "LOCAL_FIXTURE_WITH_REGISTRY_TEST_DOUBLE"
+    },
+    {
+      "test": "Too many verifications: the refusal of the gateway asks to wait, not to sign in again",
       "status": "PASS",
       "level": "LOCAL_FIXTURE_WITH_REGISTRY_TEST_DOUBLE"
     }

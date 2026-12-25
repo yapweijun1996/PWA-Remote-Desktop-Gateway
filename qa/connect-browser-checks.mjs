@@ -245,6 +245,7 @@ try{
     await waitState(page,'REAUTH_REQUIRED');await wait(()=>fixture.deletes.length===1,'METRICS_AUTH_CLEANUP_MISSING');
     check(!await page.locator('#workspace').isVisible()&&await page.locator('#surface canvas').count()===0&&fixture.deletes[0].intentId===old,'METRICS_AUTH_FAILURE_LEFT_DESKTOP');
     check(await page.locator('#transportMetrics').innerText()===''&&await page.locator('#networkLatency').innerText()==='','METRICS_AUTH_FAILURE_LEFT_COUNTERS');
+    check((await page.locator('#notice').innerText()).startsWith('Your access has ended'),'METRICS_AUTH_FAILURE_REASON_MISSING');
     pass('Queued close events preserve reopened controls and explicit probe authorization failure immediately clears only the owned desktop',{syntheticRapidReopen:true,authDenial:401,scopedCleanup:true});await context.close();
   }
   fixture=fresh();{

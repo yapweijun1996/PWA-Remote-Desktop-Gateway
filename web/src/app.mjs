@@ -1,4 +1,4 @@
-import {GatewayAPI} from './api.mjs';
+import {GatewayAPI,accessProblem} from './api.mjs';
 import {DesktopAdapter} from './adapter.mjs';
 import {AgentAdapter} from './agent-adapter.mjs';
 import {setupUpdates} from './pwa.mjs';
@@ -18,6 +18,7 @@ let adapter=null,desktopIntentId=null,recoveryIntentId=null,device=null,diag=nul
 // Registered devices (docs/20): what the gateway listed last, the local cards they are drawn next to, and the open pairing offer.
 let registered=[],localDevices=[],pairing=null,pairingTimer=null,revokeTarget=null,registryPolling=false;
 let deviceChosen=false;   // the owner picked the device; until then the launcher may still offer a better one
+let gatewaySilent=false,signInExpired=false;   // the latest check got no answer; the sign-in in front of the gateway is over
 let credentialSaving=false,trustedDevicesEnabled=false,trustedLoading=false,enrollmentRequired=false;
 const desktopBlockedMessage='notice.desktopBlocked';
 const platform=/Mac/.test(navigator.platform)?'mac':'windows';
@@ -111,8 +112,8 @@ function setMessage(id,key,params={}){const node=typeof id==='string'?$(id):id;i
 function state(value,message,params={}){const known=Object.hasOwn(TRANSLATIONS.en,'status.'+value)?value:'ERROR';$('status').dataset.state=known;setMessage('status','status.'+known);
   // The top bar already shows the state word; the notice explains what to do next instead of repeating it.
   setNotice(message??(known==='READY'?(ownerSetup()?'notice.ownerReady':'notice.ready'):'status.'+known),params);}
-const QUIET_NOTICES=new Set(['notice.ownerReady','notice.ready','notice.verifying','notice.passwordRequired','status.STARTING','status.AUTH_CHECK','status.CONNECTING','status.CONNECTED']);
-const INFO_NOTICES=new Set(['notice.signIn','app.notice.sign_in_to_trust_this_browser','app.notice.node_signed_out_access_sign_out','registry.revoked']);
+const QUIET_NOTICES=new Set(['notice.ownerReady','notice.ready','notice.gatewayChecking','notice.verifying','notice.passwordRequired','status.STARTING','status.AUTH_CHECK','status.CONNECTING','status.CONNECTED']);
+const INFO_NOTICES=new Set(['notice.signIn','notice.accessEnded','notice.signInExpired','app.notice.sign_in_to_trust_this_browser','app.notice.node_signed_out_access_sign_out','registry.revoked']);
 /** Routine guidance is a quiet line under the title, an expected next step an information card, everything else an alert card. */
 function setNotice(key,params={}){$('notice').dataset.tone=QUIET_NOTICES.has(key)?'quiet':INFO_NOTICES.has(key)?'info':'alert';setMessage('notice',key,params);}
 /** Why a device cannot be opened now, as a wording key; null when it can. The gateway decides again on every request. */
@@ -120,7 +121,7 @@ function deviceBlocker(item){
   if(item.kind==='registered'){
     if(diag?.desktopPolicy==='BLOCKED')return 'registry.blocked';
     if(!codecAvailable())return 'registry.noCodec';
-    return connectable(item)?null:item.status==='OFFLINE'?'registry.offlineReason':'registry.unknownReason';
+    return connectable(item)?null:item.status==='OFFLINE'?'registry.offlineReason':item.unchecked?'registry.uncheckedReason':'registry.unknownReason';
   }
   if(item.kind!=='local')return 'device.unknown';
   if(diag?.desktopEnabled===false||item.desktopEnabled===false||item.status==='BLOCKED')return credentialMissing()?'device.blockedPassword':'device.blockedReason';
@@ -199,7 +200,7 @@ function clearCredentialInput(){$('desktopPassword').value='';}
 function clearPrivate(){
   clearNetworkMeasurements();
   softKeyboard.close();
-  clearCredentialInput();registered=[];localDevices=[];deviceChosen=false;clearPairing();revokeTarget=null;$('addDevice').hidden=true;desktopIntentId=null;recoveryIntentId=null;$('recoverConnection').hidden=true;diag=null;$('credentialSetup').hidden=true;CHANGE_CREDENTIAL_BTN.hidden=true;
+  clearCredentialInput();registered=[];localDevices=[];deviceChosen=false;gatewaySilent=false;clearPairing();revokeTarget=null;$('addDevice').hidden=true;desktopIntentId=null;recoveryIntentId=null;$('recoverConnection').hidden=true;diag=null;$('credentialSetup').hidden=true;CHANGE_CREDENTIAL_BTN.hidden=true;
   messages.delete($('credentialStatus'));$('credentialStatus').textContent='';$('trustedDevicesBtn').hidden=true;$('workspaceTrustedDevices').hidden=true;$('trustedDevicesList').replaceChildren();messages.delete($('trustedDevicesStatus'));$('trustedDevicesStatus').textContent='';
   workspaceLayout(false);
   adapter?.disconnect();adapter=null;device=null;$('localText').value='';$('remoteText').value='';clearClipboardBridges();setMessage('clipboardStatus','app.clipboardStatus.clipboard_cleared');
@@ -212,6 +213,17 @@ function trustedLoginRequired(error){
   if(error?.message!=='TRUSTED_DEVICE_REQUIRED')return false;
   trustedDevicesEnabled=true;enrollmentRequired=true;++epoch;clearPrivate();busy=false;
   state('AUTH_REQUIRED','app.notice.sign_in_to_trust_this_browser');$('reauth').hidden=false;return true;
+}
+/**
+ * The gateway or the sign-in in front of it turned this page away: the page stops, says which of the two it was and offers the
+ * step that helps. The session is never renewed by itself; its one hour is a limit, not an idle time.
+ */
+function accessEnded(error){
+  if(trustedLoginRequired(error))return true;
+  const problem=accessProblem(error);if(problem!=='SESSION'&&problem!=='SIGN_IN')return false;
+  signInExpired=problem==='SIGN_IN';
+  if(signInExpired)void end('AUTH_REQUIRED','notice.signInExpired');else void end('REAUTH_REQUIRED','notice.accessEnded');
+  clearPrivate();$('reauth').hidden=false;return true;
 }
 function rememberProfile(){try{localStorage.setItem(`rdg:profile:${nodeId}:${platform}`,$('profile').value);}catch{}}
 function loadProfile(){let p=platform==='mac'?'mac-native':'windows-native';try{const stored=localStorage.getItem(`rdg:profile:${nodeId}:${platform}`);if(['mac-native','windows-native','windows-alt-command'].includes(stored))p=stored;}catch{}$('profile').value=p;$('liveProfile').value=p;updateProfileHelp();updateCtrlPasteWarning();loadDisplayQuality();}
@@ -249,18 +261,19 @@ function renderConnection(){
     const {key,tone}=deviceState(device),local=device.kind==='local';
     $('connectDevice').textContent=device.label;setMessage('connectDetail','device.detail',deviceDetail(device,[selectedBackend()]));
     $('connectState').dataset.tone=tone;setMessage('connectStateText',key);
-    $('connectFacts').hidden=!local||deviceBlocker(device)!==null;if(local)setMessage('connectChecked','device.checked',()=>({date:formatDate(device?.checkedAt)}));
+    $('connectFacts').hidden=!local||gatewaySilent||deviceBlocker(device)!==null;if(local)setMessage('connectChecked','device.checked',()=>({date:formatDate(device?.checkedAt)}));
   }
   syncConnectButton();
 }
 /** The state of an idle launcher follows the offered device: an agent needs no Screen Sharing password. */
 function idleState(){
+  if(gatewaySilent)return ['UNKNOWN',polled()?'notice.gatewayChecking':'notice.gatewaySilent'];
   if(device?.kind==='registered'||diag?.desktopEnabled!==false&&!credentialMissing())return ['READY'];
   return credentialMissing()?['CREDENTIAL_REQUIRED','notice.passwordRequired']:['BLOCKED',desktopBlockedMessage];
 }
 function syncIdleState(){
   const current=$('status').dataset.state,[value,message]=idleState();
-  if(!busy&&!adapter&&value!==current&&['READY','CREDENTIAL_REQUIRED','BLOCKED'].includes(current))state(value,message);
+  if(!busy&&!adapter&&value!==current&&['READY','CREDENTIAL_REQUIRED','BLOCKED','UNKNOWN'].includes(current))state(value,message);
 }
 /** The password form can always be reached from the menu of the gateway's Mac; its name says whether a password is stored. */
 function renderCredentialSetup(){
@@ -288,7 +301,7 @@ async function saveCredential(event){
     if(result?.credentialConfigured!==true)throw new Error('CREDENTIAL_STORE_UNAVAILABLE');
     await initialize();
   }catch(error){
-    if(request!==epoch||trustedLoginRequired(error))return;
+    if(request!==epoch||accessEnded(error))return;
     const keys={INVALID_CREDENTIAL:'credential.invalid',CONTROL_BUSY:'credential.busy',CREDENTIAL_STORE_UNAVAILABLE:'credential.storeUnavailable'};
     setMessage('credentialStatus',keys[error.message]??'credential.storeFailed');
   }finally{clearCredentialInput();credentialSaving=false;$('saveCredential').disabled=false;if(request===epoch)busy=false;}
@@ -424,19 +437,24 @@ function updateMetrics(panel,item){
 function updateAllMetrics(){for(const item of [...localDevices.filter(reportsLoad),...registered]){const panel=$('deviceList').querySelector(`[data-device-id="${item.id}"] .device-metrics`);if(panel)updateMetrics(panel,item);}}
 async function fetchLocal(){return localLoad(await api.request('/api/devices'));}
 async function fetchRegistered(){return registryEnabled()?registeredDevices(await api.request('/api/registry/devices')):[];}
+/** The launcher asks again by itself when there is something to follow: registered devices or the load of the gateway's own computer. */
+function polled(){return registryEnabled()||localDevices.some(reportsLoad);}
 /** Status and load follow the gateway while the launcher is visible and idle. A failed check shows UNKNOWN, never a stale ONLINE. */
 async function pollDevices(){
   updateAllMetrics();   // first, and even when no poll follows: numbers that became too old are taken off the page
-  const load=localDevices.some(reportsLoad);
-  if(!(registryEnabled()||load)||busy||adapter||!api.csrf||document.hidden||registryPolling||$('revokeDeviceDialog').open)return;
-  const request=epoch;registryPolling=true;let next,local;
+  if(!polled()||busy||adapter||!api.csrf||document.hidden||registryPolling||$('revokeDeviceDialog').open)return;
+  const request=epoch,listed=registryEnabled(),load=localDevices.some(reportsLoad);registryPolling=true;let next,local;
   try{[next,local]=await Promise.allSettled([fetchRegistered(),load?fetchLocal():null]);}finally{registryPolling=false;}
-  if(request!==epoch||[next,local].some(result=>result.status==='rejected'&&trustedLoginRequired(result.reason)))return;
+  if(request!==epoch||[next,local].some(result=>result.status==='rejected'&&accessEnded(result.reason)))return;
   if(busy||adapter)return;
   if(load)localDevices=withNewLoad(localDevices,local.value);
-  next=next.value??unknownDevices(registered);
-  const same=sameDevices(registered,next);registered=next;
-  if(same)updateAllMetrics();else renderDevices(localDevices);
+  // One answer to what was asked is enough to know that the gateway is there.
+  showChecked(next.value??unknownDevices(registered),[listed&&next,load&&local].filter(Boolean).every(result=>accessProblem(result.reason)==='SILENT'));
+}
+/** Draws the outcome of a check. While the gateway is silent its own state is unknown too, until a later check succeeds. */
+function showChecked(next,silent=false){
+  const same=silent===gatewaySilent&&sameDevices(registered,next);gatewaySilent=silent;registered=next;
+  if(same){updateAllMetrics();syncIdleState();}else renderDevices(localDevices);
 }
 function clearPairing(){
   clearInterval(pairingTimer);pairingTimer=null;pairing=null;
@@ -459,7 +477,7 @@ async function createPairing(event){
     $('pairingCode').textContent=displayCode(offer.code);$('pairingCommand').textContent=pairingCommand(location.origin);
     setMessage('addDeviceStatus','registry.waiting');tickPairing();pairingTimer=setInterval(tickPairing,1000);
   }catch(error){
-    if(request!==epoch||trustedLoginRequired(error))return;$('createPairing').disabled=false;
+    if(request!==epoch||accessEnded(error))return;$('createPairing').disabled=false;
     setMessage('addDeviceStatus',{PAIRING_LIMIT:'registry.codeLimit',DEVICE_LIMIT:'registry.deviceLimit'}[error.message]??'registry.createFailed');
   }
 }
@@ -488,7 +506,7 @@ async function revokeDevice(){
   try{
     await api.request('/api/registry/devices/'+item.id,{method:'DELETE'});if(request!==epoch)return;
     registered=registered.filter(entry=>entry.id!==item.id);revokeTarget=null;renderDevices(localDevices);$('revokeDeviceDialog').close();setNotice('registry.revoked',{label:item.label});
-  }catch(error){if(request!==epoch||trustedLoginRequired(error))return;$('confirmRevokeDevice').disabled=false;setMessage('revokeDeviceStatus','registry.revokeFailed');}
+  }catch(error){if(request!==epoch||accessEnded(error))return;$('confirmRevokeDevice').disabled=false;setMessage('revokeDeviceStatus','registry.revokeFailed');}
 }
 async function refreshStatus(){
   if(busy||adapter||!api.csrf)return;
@@ -497,14 +515,14 @@ async function refreshStatus(){
     const [devices,diagnostics]=await Promise.all([fetchLocal(),api.request('/api/diagnostics')]);
     if(request!==epoch)return;diag=diagnostics;
     // The registry is listed separately; when it cannot be read its devices show UNKNOWN instead of a stale state.
-    try{registered=await fetchRegistered();}catch{registered=unknownDevices(registered);}
-    if(request!==epoch)return;renderDevices(devices);
+    try{registered=await fetchRegistered();}catch(error){if(request!==epoch||accessEnded(error))return;registered=unknownDevices(registered);}
+    if(request!==epoch)return;gatewaySilent=false;renderDevices(devices);
     if(messages.get($('notice'))?.key==='notice.refreshFailed')state(...idleState());
-  }catch{if(request===epoch)setNotice('notice.refreshFailed');}
+  }catch(error){if(request===epoch&&!accessEnded(error)){showChecked(unknownDevices(registered),accessProblem(error)==='SILENT');setNotice('notice.refreshFailed');}}
   finally{button.disabled=false;delete button.dataset.busy;}
 }
 async function initialize(){
-  const request=++epoch;busy=true;clearPrivate();state(navigator.onLine?'AUTH_CHECK':'OFFLINE');$('reauth').hidden=true;
+  const request=++epoch;busy=true;signInExpired=false;clearPrivate();state(navigator.onLine?'AUTH_CHECK':'OFFLINE');$('reauth').hidden=true;
   try {
     const session=await api.bootstrap();if(request!==epoch)return;nodeId=session.nodeId;
     const [devices,diagnostics]=await Promise.all([fetchLocal(),api.request('/api/diagnostics')]);
@@ -516,7 +534,14 @@ async function initialize(){
     enrollmentRequired=false;$('logout').hidden=false;$('credentialSetup').hidden=!credentialMissing()||device!==null;
     state(...idleState());
     if(!updateSetup){updateSetup=true;try{update=await setupUpdates({api,onVersion:renderVersion,onAvailable:metadata=>{renderVersion(metadata);$('updateBanner').hidden=false;updateState('UPDATE_AVAILABLE');},onState:updateState,beforeUpdate:async()=>{if(!await end())throw new Error('UPDATE_FAILED');}});}catch{updateSetup=false;updateState('UPDATE_UNAVAILABLE',true);}}
-  }catch(error){if(request!==epoch)return;if(error.message==='TRUSTED_DEVICE_REQUIRED'){trustedDevicesEnabled=true;enrollmentRequired=true;}state(navigator.onLine?'AUTH_REQUIRED':'OFFLINE',navigator.onLine?(trustedDevicesEnabled?'notice.signIn':'notice.accessFailed'):'notice.offline');$('reauth').hidden=false;}
+  }catch(error){
+    if(request!==epoch)return;if(error.message==='TRUSTED_DEVICE_REQUIRED'){trustedDevicesEnabled=true;enrollmentRequired=true;}
+    const problem=accessProblem(error);signInExpired=problem==='SIGN_IN';
+    if(!navigator.onLine)state('OFFLINE','notice.offline');
+    else if(problem==='SILENT')state('UNKNOWN','notice.gatewaySilent');
+    else state('AUTH_REQUIRED',signInExpired?'notice.signInExpired':error.message==='RATE_LIMITED'?'notice.tooManyAttempts':trustedDevicesEnabled?'notice.signIn':'notice.accessFailed');
+    $('reauth').hidden=false;
+  }
   finally{if(request===epoch){busy=false;syncConnectButton();}}
 }
 async function cancelIntent(intentId){
@@ -540,7 +565,7 @@ async function end(reason='READY',message){
 }
 async function connectionFailure(error){
   const keys={CONTROL_BUSY:'connection.busy',UPDATE_IN_PROGRESS:'connection.updateInProgress',AGENT_DISABLED:'connection.AGENT_DISABLED'};
-  if(!await end(error.message,keys[error.message]??'error.unavailable'))return;
+  if(!await end(error.message,keys[error.message]??(accessProblem(error)==='SILENT'?'notice.gatewaySilent':'error.unavailable')))return;
   const request=epoch;
   if(error.message==='CONTROL_BUSY'){
     try{const status=await api.request('/api/session');if(request===epoch&&status.activeDesktop===true&&/^[A-Za-z0-9_-]{43}$/.test(status.activeDesktopIntentId??'')){recoveryIntentId=status.activeDesktopIntentId;$('recoverConnection').hidden=false;setNotice('app.notice.this_browser_has_a_previous_connection');}}
@@ -588,7 +613,7 @@ async function connect(){
     if(engine==='vnc'){adapter.input?.setScrollSpeed($('scrollSpeed').value);adapter.input?.setCommandKey($('commandKey').value);applyCapabilities({control:$('mode').value==='control',clipboard});}
     // The agent decides what it really grants once it answers; nothing is claimed before that.
     else applyCapabilities({control:false,clipboard:false});
-  }catch(error){if(request===epoch){if(trustedLoginRequired(error))return;await connectionFailure(error);}}
+  }catch(error){if(request===epoch){if(accessEnded(error))return;await connectionFailure(error);}}
 }
 function dialog(id){
   const opener=document.activeElement;
@@ -597,7 +622,7 @@ function dialog(id){
   $(id).showModal();
 }
 for(const button of document.querySelectorAll('[data-close]'))button.onclick=()=>button.closest('dialog').close();
-$('reauth').onclick=()=>trustedDevicesEnabled&&enrollmentRequired?location.assign('/login'):initialize();$('connect').onclick=connect;$('end').onclick=()=>end();$('recoverConnection').onclick=recoverConnection;
+$('reauth').onclick=()=>trustedDevicesEnabled&&enrollmentRequired?location.assign('/login'):signInExpired?location.reload():initialize();$('connect').onclick=connect;$('end').onclick=()=>end();$('recoverConnection').onclick=recoverConnection;
 $('credentialForm').onsubmit=saveCredential;
 CHANGE_CREDENTIAL_BTN.onclick=()=>{if(busy||adapter||!credentialSetupAllowed())return;clearCredentialInput();closeDeviceMenu(CHANGE_CREDENTIAL_BTN);$('credentialSetup').hidden=false;messages.delete($('credentialStatus'));$('credentialStatus').textContent='';$('desktopPassword').focus();};
 $('cancelCredential').onclick=()=>{clearCredentialInput();$('credentialSetup').hidden=true;messages.delete($('credentialStatus'));$('credentialStatus').textContent='';closeDeviceMenu(CHANGE_CREDENTIAL_BTN);};
@@ -642,9 +667,7 @@ async function measureNetwork(){
   $('measureNetwork').disabled=true;setMessage('networkLatency','network.measuring');const started=performance.now();
   try{const session=await api.request('/api/session');if(!current())return;if(!session.activeDesktop){void end('SESSION_EXPIRED');return;}const ms=performance.now()-started;networkHealth.record(ms);setMessage('networkLatency','network.latency',{ms:ms.toFixed(1)});}
   catch(error){
-    if(!current())return;
-    if(trustedLoginRequired(error))return;
-    if(['AUTH_REQUIRED','SESSION_EXPIRED','ACCESS_DENIED'].includes(error.message)){void end('REAUTH_REQUIRED');clearPrivate();$('reauth').hidden=false;return;}
+    if(!current()||accessEnded(error))return;
     networkHealth.fail();setMessage('networkLatency','network.failed');
   }
   finally{if(current()){$('measureNetwork').disabled=false;renderNetworkMeasurements();}}
@@ -708,10 +731,12 @@ function checkSession(){
   api.request('/api/session',{retryNetwork:true}).then(session=>{
     if(request!==epoch||adapter!==currentAdapter)return;
     if(currentAdapter&&!session.activeDesktop)void end('SESSION_EXPIRED');
+    else if(!currentAdapter&&gatewaySilent)showChecked(registered);
   }).catch(error=>{
-    if(request!==epoch||adapter!==currentAdapter||trustedLoginRequired(error))return;
+    if(request!==epoch||adapter!==currentAdapter||accessEnded(error))return;
+    if(!currentAdapter&&!busy&&accessProblem(error)==='SILENT'){showChecked(unknownDevices(registered),true);return;}
     if(error.message==='NETWORK_UNAVAILABLE'){void end('TRANSPORT_ERROR','connection.TRANSPORT_ERROR');return;}
-    void end('REAUTH_REQUIRED');clearPrivate();$('reauth').hidden=false;
+    void end('REAUTH_REQUIRED','error.unavailable');clearPrivate();$('reauth').hidden=false;
   }).finally(()=>{if(sessionCheck===check)sessionCheck=null;});
 }
 document.addEventListener('visibilitychange',()=>{if(document.hidden){clearCredentialInput();cancelNetworkProbe();}if(!document.hidden&&api.csrf)checkSession();if(!document.hidden)void pollDevices();});

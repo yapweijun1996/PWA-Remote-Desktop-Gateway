@@ -330,6 +330,7 @@ async function checkOwnerSetupUI(){
     });
     await waitState(uiPage,'REAUTH_REQUIRED');await uiPage.waitForLoadState('networkidle');intentionalResponseError=false;
     check(!expireSessionOnce&&desktopCleanupCalls===0&&await uiPage.locator('#reauth').isVisible(),'Expiry without a tab-owned intent stops locally without ending another tab and offers retry');
+    check((await uiPage.locator('#notice').innerText()).startsWith('Your access has ended'),'Expiry is explained in words, not with a status code');
     await uiPage.locator('#reauth').click();await waitState(uiPage,'READY');await uiPage.waitForLoadState('networkidle');
     check(bootstrapRequests===bootstrapBeforeExpiry+1&&loginNavigations===0&&uiPage.url()===new URL('/',url).href,'Still-trusted UI uses a fresh application bootstrap without returning to login');
     check(await uiPage.locator('#prepare').isVisible()&&!await uiPage.locator('#profile').isDisabled(),'Fresh application session restores owner desktop preparation');

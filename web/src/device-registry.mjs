@@ -27,8 +27,8 @@ export const localLoad=(devices,now=Date.now())=>devices.map(item=>reportsLoad(i
 export const withNewLoad=(devices,next)=>devices.map(item=>reportsLoad(item)?{...item,metrics:next?.find(other=>other.id===item.id)?.metrics??null}:item);
 /** Numbers are shown for a bounded time only, also when polling was paused by a session or a hidden page. */
 export const freshMetrics=(metrics,now=Date.now())=>metrics&&now-metrics.at<=METRICS_STALE_MS&&now>=metrics.at-1000?metrics:null;
-/** The registry could not be read: nothing earlier is kept as if it were current. */
-export const unknownDevices=devices=>devices.map(device=>({...device,status:'UNKNOWN',metrics:null}));
+/** The registry could not be read: nothing earlier is kept as if it were current, and nothing is claimed about the agents. */
+export const unknownDevices=devices=>devices.map(device=>({...device,status:'UNKNOWN',metrics:null,unchecked:true}));
 const GB=1e9,GIB=2**30;
 const amount=(value,unit)=>{const number=value/unit;return number>=100?String(Math.round(number)):String(Math.round(number*10)/10);};
 /** Four rows in a fixed order. `percent` null means unknown, never 0. Memory is counted in GiB and storage in GB, as macOS shows them. */
@@ -70,7 +70,7 @@ export function offeredDevice(devices,{current=null,manual=false,consented=false
 /** Order-independent change check so an unchanged poll does not rebuild the cards (and close an open menu). Load numbers are left out on purpose: they are updated in place. */
 export function sameDevices(a,b){
   if(a.length!==b.length)return false;
-  return a.every((device,index)=>{const other=b[index];return device.id===other.id&&device.label===other.label&&device.status===other.status&&device.targetOs===other.targetOs;});
+  return a.every((device,index)=>{const other=b[index];return device.id===other.id&&device.label===other.label&&device.status===other.status&&device.unchecked===other.unchecked&&device.targetOs===other.targetOs;});
 }
 
 /** A pairing answer is usable only with a well-formed code and an expiry in the future. */

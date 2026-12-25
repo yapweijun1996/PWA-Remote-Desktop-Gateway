@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {GatewayAPI} from './api.mjs';
+import {GatewayAPI,accessProblem} from './api.mjs';
 
 function mockFetch(t,handler){const original=globalThis.fetch;globalThis.fetch=handler;t.after(()=>{globalThis.fetch=original;});}
 const response=(status=200,body={activeDesktop:true})=>({ok:status>=200&&status<300,status,json:async()=>body});
 
 test('Authorization heartbeat retries one transient failure, preserving request privacy and identity options',async t=>{
   let calls=0;mockFetch(t,async(path,options)=>{
-    assert.equal(path,'/api/session');assert.equal(options.credentials,'same-origin');assert.equal(options.cache,'no-store');assert.equal(options.redirect,'error');assert.equal(options.method,'GET');
+    assert.equal(path,'/api/session');assert.equal(options.credentials,'same-origin');assert.equal(options.cache,'no-store');assert.equal(options.redirect,'manual');assert.equal(options.method,'GET');
     if(++calls===1)throw new TypeError('fixture network failure');return response();
   });
   assert.equal((await new GatewayAPI().request('/api/session',{retryNetwork:true})).activeDesktop,true);assert.equal(calls,2);
@@ -25,6 +25,23 @@ test('Connection, clipboard, cleanup and other GET requests never replay even wh
   for(const [path,method] of [['/api/connect-intents','POST'],['/api/clipboard-consent','POST'],['/api/desktop-session','DELETE'],['/api/devices','GET'],['/api/session','GET']]){
     calls=0;await assert.rejects(new GatewayAPI().request(path,{method,retryNetwork:path!=='/api/session'}),{message:'NETWORK_UNAVAILABLE'});assert.equal(calls,1);
   }
+});
+test('A redirect is the expired sign-in in front of the gateway: named, never followed and never retried',async t=>{
+  let calls=0;mockFetch(t,async(_path,options)=>{calls++;assert.equal(options.redirect,'manual');return {type:'opaqueredirect',ok:false,status:0,json:async()=>{throw new SyntaxError('no body');}};});
+  await assert.rejects(new GatewayAPI().request('/api/session',{retryNetwork:true}),{message:'ACCESS_LOGIN_REQUIRED'});assert.equal(calls,1);
+});
+test('An answer that is not from the gateway, such as a proxy error page, has no gateway code',async t=>{
+  mockFetch(t,async()=>({ok:false,status:502,json:async()=>{throw new SyntaxError('html');}}));
+  await assert.rejects(new GatewayAPI().request('/api/registry/devices'),{message:'REQUEST_FAILED'});
+});
+test('A failed request names the one cause it proves: session over, sign-in expired, no answer, or none of them',()=>{
+  const cause=code=>accessProblem(new Error(code));
+  for(const code of ['AUTH_REQUIRED','SESSION_EXPIRED','ACCESS_DENIED','CSRF_INVALID'])assert.equal(cause(code),'SESSION',code);
+  assert.equal(cause('ACCESS_LOGIN_REQUIRED'),'SIGN_IN');
+  for(const code of ['NETWORK_UNAVAILABLE','REQUEST_FAILED'])assert.equal(cause(code),'SILENT',code);
+  // The gateway answered these itself: its access and its reachability are not in doubt.
+  for(const code of ['REGISTRY_UNAVAILABLE','CONTROL_BUSY','DEVICE_UNKNOWN','INTERNAL_ERROR','TRUSTED_DEVICE_REQUIRED','RATE_LIMITED',''])assert.equal(cause(code),null,code);
+  assert.equal(accessProblem(null),null);assert.equal(accessProblem(undefined),null);
 });
 test('Malformed successful JSON is not treated as transient network failure',async t=>{
   let calls=0;mockFetch(t,async()=>{calls++;return {ok:true,status:200,json:async()=>{throw new SyntaxError('fixture invalid JSON');}};});

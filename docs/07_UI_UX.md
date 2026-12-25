@@ -26,6 +26,14 @@ The launcher (release 1.6.0) answers three questions in order: which computer, h
 - **Offered device.** Without a choice the page offers the first registered device that is Online, because its state is known, then the local device, whose desktop is untested. A listed choice stays, also when its device goes offline: the page never moves to another computer by itself. The one exception is the page's own pick of the local device, which gives way to a registered device that comes online while nothing has been chosen or agreed to.
 - **Connection panel.** Control or view, picture quality and clipboard are visible; engine and keyboard profile are under Advanced settings, collapsed on every screen size, with the current values shown in its title line.
 - **Agreement.** Shared-desktop consent starts unchecked, is asked again when another device is chosen, and remains required. While Open desktop is disabled, the line beside it says what is missing; on phones, where the unticked agreement is right above the button, it appears only when the device is the reason.
+- **When access or the gateway is the problem** (release 1.6.1). Each cause needs another step, so the page never mixes them and never blames a device's agent for them. "The agent is not connected" is shown only for a state the gateway itself reported.
+
+| Cause | What the page shows | What helps |
+|---|---|---|
+| Access ended: its one-hour limit was reached, or the gateway restarted | An information card with the reason; the devices are cleared and the page stops asking | Verify access again, on the same page. The page never renews access by itself |
+| The Cloudflare Access sign-in expired | An information card that says so | The same button loads the page, the only way to the sign-in |
+| More than ten verifications in a minute | A warning that says so, not a failed verification | Wait a minute, then the same button |
+| No usable answer from the gateway | The gateway and its registered devices are Unknown, and its own computer is no longer called reachable. A line under the title says why, also on phones, and each device says that its state could not be checked | Nothing: the page keeps checking and recovers by itself. A launcher that shows neither registered devices nor load is not polled; there Refresh status is used |
 
 Diagnostics and trusted-device management remain secondary actions. Truthful readiness wording is retained (`Gateway reachable — desktop not tested`); no fixture data is included in the deployed launcher.
 

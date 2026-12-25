@@ -48,6 +48,15 @@ test('An unchanged poll is detected so the cards are not rebuilt',()=>{
   assert.equal(sameDevices(a,registeredDevices([entry(1)])),false);
   assert.equal(sameDevices(a,registeredDevices([entry(1),entry(2,{label:'Renamed'})])),false);
 });
+test('A check without an answer leaves no state behind and is told apart from an UNKNOWN the gateway reported',()=>{
+  const listed=registeredDevices([entry(1),entry(2,{status:'OFFLINE'}),entry(3,{status:'UNKNOWN'})]),unchecked=unknownDevices(listed);
+  assert.deepEqual(unchecked.map(d=>[d.id,d.label,d.status,d.unchecked]),[[id(1),'Mac 1','UNKNOWN',true],[id(2),'Mac 2','UNKNOWN',true],[id(3),'Mac 3','UNKNOWN',true]]);
+  assert.equal(unchecked.some(connectable),false);assert.equal(listed[0].status,'ONLINE','the earlier list is not changed');
+  const reported=registeredDevices([entry(3,{status:'UNKNOWN'})]);
+  assert.equal(reported[0].unchecked,undefined);assert.equal(sameDevices(reported,unknownDevices(reported)),false,'the reason on the card changes, so it is drawn again');
+  assert.equal(sameDevices(unchecked,unknownDevices(unchecked)),true,'a second failed check changes nothing');
+  assert.deepEqual(unknownDevices([]),[]);
+});
 test('A pairing answer needs a well-formed code and a future expiry',()=>{
   const now=Date.parse('2026-12-02T10:00:00Z');
   assert.deepEqual(pairingOffer({code:'ABCDE23456',expiresAt:'2026-12-02T10:10:00Z'},now),{code:'ABCDE23456',expiresAt:now+600000});
