@@ -1,5 +1,20 @@
 # Implementation progress
 
+## Maintenance — 2026-12-25
+
+On `main`, with the CI run of each push passed (the first run of `9e8e6da` failed on a Maven 429 and passed when rerun):
+
+- `dd770fb`: the gateway tells the Mac agent its link is alive while a viewer is slow. Reproduced and fixed on loopback only.
+- `9e8e6da`: `docs/07` and `docs/17` describe the phone bottom sheet.
+- `d6be127`: the Maven download retries temporary errors. Tested against a local server that answers 429, 503 and 404, and once against Maven Central.
+- `c4f63d3`: two update tests in `web/src/pwa.test.mjs` wait for the worker's version instead of 10 ms. One had failed on a busy machine; the other passed there even with its guard removed.
+
+Lessons:
+
+- A fixed short wait in a test can fail for no reason or check nothing. Wait for the event. To prove the fix, delay the message on purpose, then break the product code and see the test fail.
+- When a browser check fails, first look for the commit where it began to fail; an expectation can be older than the design.
+- Several sessions work on this repository at the same time. The launcher release and the wait in `pwa.test.mjs` were each fixed twice on this day. Fetch and compare `origin/main` and the open branches before starting, and again before pushing.
+
 ## Multi-device mode — 2026-12-02
 
 M0 (registry, pairing, device authentication), M1 (one macOS device over a dial-out connection) and M2 (device list, Add device, revoke in the PWA) are implemented, reviewed and merged to `main` (PR #1, PR #2). They are live on the Mac mini behind the existing hostname; the only access-policy change is the owner-approved Bypass application for `/agent/*`. A pre-merge code review fixed four defects (serialized device writes, bounded pairing-attempt table, capped unverified connections, device released when a session ends on the agent).

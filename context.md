@@ -19,7 +19,7 @@ A browser (PWA) remote desktop for the owner's Macs: vanilla JavaScript client, 
 - The owner confirmed a normal desktop session on the Ubuntu guest with 1.6.0 on 2026-12-25 (no detailed checks recorded).
 - **NOT VERIFIED:** keyboard input effect, clipboard over the dial-out link, a real reboot with autostart, Safari and iOS, a second network, Cloudflare Free plan limits.
 - **Not started:** Linux agent, Windows agent, signed installer and hardening (M3 to M5).
-- CI: `.github/workflows/ci.yml` runs the tests and the build on push and pull request. It does not run artifact, browser or device checks. See the Actions tab for results.
+- CI: `.github/workflows/ci.yml` runs the tests and the build on push and pull request. It does not run artifact, browser or device checks. `scripts/maven.sh` retries the Maven download on 429, 5xx and timeouts for up to two minutes; a longer rate limit still fails the run, so rerun it. See the Actions tab for results.
 
 Open work and owner decisions: `task.md`.
 
@@ -73,7 +73,9 @@ npm run test:gateway    # Java tests; JDK 17, downloads Maven on first use
 npm run build           # web and gateway, with dependency verification
 ```
 
-Browser checks are not in CI: `npm run test:browser`, `test:agent-browser`, `test:registry-browser`, `test:connect-browser` and `test:login-browser`. They need `RDG_PLAYWRIGHT_MODULE` (path of a `playwright-core` module) and `RDG_TEST_CHROMIUM` (path of a Chromium binary), and all but `test:connect-browser` need Java 17. That one uses the existing `web/dist` (run `npm run build:web` first); the others rebuild it, so run several at once only from separate copies, with a different `RDG_FIXTURE_PORT` for the first three. Run all five after a UI change.
+Browser checks are not in CI: `npm run test:browser`, `test:agent-browser`, `test:registry-browser`, `test:connect-browser` and `test:login-browser`. They need `RDG_PLAYWRIGHT_MODULE` (path of a `playwright-core` module) and `RDG_TEST_CHROMIUM` (path of a Chromium binary), and all but `test:connect-browser` need Java 17. That one uses the existing `web/dist` (run `npm run build:web` first); the others rebuild it, so run several at once only from separate copies, with a different `RDG_FIXTURE_PORT` for the first three. Run all five after a UI change: `test:connect-browser` failed unnoticed from `c2d48d0` (2026-10-21) to 2026-12-25 because it still expected the old phone layout.
+
+The connect and login checks stop themselves after 120 s and after 45 to 60 s. On a busy machine that ends as `CONNECT_BROWSER_DEADLINE` or exit 124, which means not tested, not a product failure. On 2026-12-25 both passed in a scratch copy with only the total limit raised.
 
 ## Read when needed
 | Task | Read |
