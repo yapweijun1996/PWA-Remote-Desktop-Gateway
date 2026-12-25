@@ -72,7 +72,7 @@ try {
   const hostLoad=cpu=>({ageSeconds:1,cpu,gpu:null,memory:{used:5*2**30,total:7*2**30},disk:{used:384e9,total:1064e9}});
   double.local=hostLoad(22);await page.reload();await waitState('READY');
   check(await ownMetric('cpu')==='22%'&&await ownMetric('memory')==='71%'&&await ownMetric('disk')==='36%','The local card shows its load');
-  check(await ownMetric('gpu')==='Not available','A GPU that cannot be read is Not available, never 0');
+  check(await ownMetric('gpu')==='N/A','A GPU that cannot be read is N/A, never 0');
   for(const [name,width,height] of [['desktop',1280,900],['phone',375,812]]){
     await page.setViewportSize({width,height});
     check(!await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth),'No horizontal scrolling with local load: '+name);
@@ -112,7 +112,7 @@ try {
   const setLoad=(target,metrics)=>{double.devices=double.devices.map(device=>device.id===id(target)?{...device,metrics}:device);};
   check(await metric('Office Mac','cpu')==='Unknown','An agent that sends no numbers shows Unknown, never 0');
   setLoad(1,load(41,null));setLoad(3,load(77));await refresh();
-  check(await metric('Office Mac','cpu')==='41%'&&await metric('Office Mac','gpu')==='Not available'&&await metric('Office Mac','memory')==='41%'&&await metric('Office Mac','disk')==='92%','Reported numbers are shown and an unreadable one is Not available');
+  check(await metric('Office Mac','cpu')==='41%'&&await metric('Office Mac','gpu')==='N/A'&&await metric('Office Mac','memory')==='41%'&&await metric('Office Mac','disk')==='92%','Reported numbers are shown and an unreadable one is N/A');
   check(await card('Office Mac').locator('[data-metric="disk"]').getAttribute('data-level')==='high','A nearly full disk is marked');
   check(await metric('Lab Mac','cpu')==='Unknown','Numbers of a device that is not Online are not shown');
   await card('Office Mac').locator('.device-menu > summary').click();setLoad(1,load(63));
