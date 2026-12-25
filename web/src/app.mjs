@@ -341,10 +341,11 @@ function deviceState(item){
   if(deviceBlocker(item)===null)return {key:'device.state.notTested',tone:'unknown'};
   return {key:credentialMissing()?'device.state.passwordNeeded':'device.state.blocked',tone:'warn'};
 }
+const PLACE_KEYS=Object.freeze({macos:'device.place.macos',linux:'device.place.linux'});   // the gateway's own computer
 /** Wording parameters that tell devices apart: which computer it is and how its desktop is reached. A name never breaks across lines. */
 function deviceDetail(item,engines){
   const name=key=>t(key).replaceAll(' ','\u00a0');
-  return ()=>({place:name(item.kind==='registered'?PLATFORM_KEYS[item.targetOs]??PLATFORM_KEYS.unknown:'device.place'),engine:engines.map(engine=>name('device.engine.'+engine)).join(' · ')});
+  return ()=>({place:name(item.kind==='registered'?PLATFORM_KEYS[item.targetOs]??PLATFORM_KEYS.unknown:PLACE_KEYS[item.targetOs]??'device.place'),engine:engines.map(engine=>name('device.engine.'+engine)).join(' · ')});
 }
 function element(tag,className,...children){const node=document.createElement(tag);if(className)node.className=className;node.append(...children);return node;}
 function deviceMenu(name,...actions){

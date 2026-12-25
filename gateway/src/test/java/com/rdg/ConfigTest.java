@@ -54,6 +54,16 @@ class ConfigTest {
         document.putObject("keysyms");var emptyKeys=environment(document);emptyKeys.put("RDG_DESKTOP_POLICY","BLOCKED");
         assertTrue(Config.load(emptyKeys).keysyms().isEmpty());
     }
+    @Test void theTargetSystemIsOneOfTheKnownOnes() throws Exception {
+        for(var known:Map.of("macOS","macos","Linux","linux").entrySet()) {
+            var document=blockedDocument();((ObjectNode)document.path("localDevice")).put("targetOS",known.getKey());
+            var env=environment(document);env.put("RDG_DESKTOP_POLICY","BLOCKED");assertEquals(known.getValue(),Config.load(env).targetOs());
+        }
+        for(String value:List.of("linux","Windows","","<b>")) {
+            var document=blockedDocument();((ObjectNode)document.path("localDevice")).put("targetOS",value);
+            var env=environment(document);env.put("RDG_DESKTOP_POLICY","BLOCKED");assertThrows(IllegalArgumentException.class,()->Config.load(env),value);
+        }
+    }
     @Test void fullPolicyStillRequiresProtectedCredentialAndAllCalibratedModifiers() throws Exception {
         var document=blockedDocument();((ObjectNode)document.path("localDevice")).put("credentialRef","/run/secrets/vnc_password");
         calibratedKeys(document);var env=environment(document);

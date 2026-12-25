@@ -24,11 +24,11 @@ const until=async(condition,name,ms=8000)=>{const end=Date.now()+ms;while(Date.n
 const id=n=>'dev_'+String(n).padStart(24,'0');
 
 // ---- registry test double -------------------------------------------------------------------------------------------
-const double={enabled:false,listFails:false,devices:[],pairing:{ttlMs:600000,status:201,code:'ABCDE23456'},local:undefined,localFails:false,pairingBodies:[],revoked:[],intentBodies:[],revokeSocket:false};
+const double={enabled:false,listFails:false,devices:[],pairing:{ttlMs:600000,status:201,code:'ABCDE23456'},local:undefined,localOs:undefined,localFails:false,pairingBodies:[],revoked:[],intentBodies:[],revokeSocket:false};
 let localId=null;
 const json=(route,status,body)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(body)});
 await page.route('**/api/diagnostics',async route=>{const response=await route.fetch(),body=await response.json();if(double.enabled)body.deviceRegistryEnabled=true;await json(route,200,body);});
-await page.route('**/api/devices',async route=>{const response=await route.fetch(),body=await response.json();localId=body[0].id;if(double.localFails)return json(route,503,{code:'UNAVAILABLE'});if(double.local!==undefined)body[0].metrics=double.local;await json(route,200,body);});
+await page.route('**/api/devices',async route=>{const response=await route.fetch(),body=await response.json();localId=body[0].id;if(double.localFails)return json(route,503,{code:'UNAVAILABLE'});if(double.local!==undefined)body[0].metrics=double.local;if(double.localOs)body[0].targetOs=double.localOs;await json(route,200,body);});
 await page.route('**/api/registry/devices',route=>double.listFails?json(route,503,{code:'REGISTRY_UNAVAILABLE'}):json(route,200,double.devices));
 await page.route('**/api/registry/devices/*',route=>{
   if(route.request().method()!=='DELETE')return json(route,404,{code:'NOT_FOUND'});
@@ -74,7 +74,9 @@ try {
   const own=page.locator('#deviceList .device').first(),ownMetric=name=>own.locator(`[data-metric="${name}"] strong`).innerText();
   check(await own.locator('.device-metrics').count()===0,'No load panel when the gateway does not report its host');
   const hostLoad=cpu=>({ageSeconds:1,cpu,gpu:null,memory:{used:5*2**30,total:7*2**30},disk:{used:384e9,total:1064e9}});
-  double.local=hostLoad(22);await page.reload();await waitState('READY');
+  check((await own.locator('.device-detail').innerText()).replaceAll('\u00a0',' ').startsWith('Gateway Mac · '),'The gateway of this fixture is a Mac');
+  double.local=hostLoad(22);double.localOs='linux';await page.reload();await waitState('READY');
+  for(const place of ['#deviceList .device .device-detail','#connectDetail'])check((await page.locator(place).innerText()).replaceAll('\u00a0',' ').startsWith('Gateway Linux computer · '),'A Linux gateway computer is not called a Mac: '+place);
   check(await ownMetric('cpu')==='22%'&&await ownMetric('memory')==='71%'&&await ownMetric('disk')==='36%','The local card shows its load');
   check(await ownMetric('gpu')==='N/A','A GPU that cannot be read is N/A, never 0');
   for(const [name,width,height] of [['desktop',1280,900],['phone',375,812]]){
@@ -87,7 +89,7 @@ try {
   await until(async()=>await ownMetric('cpu')==='64%','poll updates the local load without a registry',14000);
   check(await page.locator('#consent').isChecked()&&await own.evaluate(node=>node.classList.contains('selected')),'New load keeps the choice and the form');
   double.localFails=true;await until(async()=>await noLoad(own),'a failed poll takes the local load off the page',14000);
-  double.localFails=false;double.local=undefined;
+  double.localFails=false;double.local=double.localOs=undefined;
   pass('Local load: shown only when reported, updated in place without a registry, removed when it cannot be read');
 
   // ---- listing: display facts only, never a fabricated ONLINE -------------------------------------------------------
