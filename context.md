@@ -2,24 +2,27 @@
 
 Read this first. It says what exists now and where it lives. `AGENTS.md` holds the rules; this file holds no rules of its own.
 
-Last updated: 2026-12-22. Deployment facts come from `task.md` and `PROGRESS.md` as of 2026-12-02 and were not re-checked against the live host on 2026-12-22.
+Last updated: 2026-12-25. Facts about the first Mac come from `task.md` and `PROGRESS.md` as of 2026-12-02 and were not re-checked since.
 
 ## What this is
 A browser (PWA) remote desktop for the owner's Macs: vanilla JavaScript client, Java 17 gateway on embedded Tomcat 9, Cloudflare Access and Tunnel in front. It is an implemented application, not only a specification.
 
 ## Current state
 - Two desktop backends: Apache Guacamole 1.6.0 with `guacd` (VNC), and a macOS host agent that streams H.264 through a validating gateway relay.
-- Multi-device mode (pairing code, dial-out agent, device list, revoke) is implemented for macOS and live on one Mac. It is off unless `RDG_DEVICE_REGISTRY_ENABLED=true`.
+- Multi-device mode (pairing code, dial-out agent, device list, revoke) is implemented for macOS. It is off unless `RDG_DEVICE_REGISTRY_ENABLED=true`.
+- Live on two Macs of the owner: the first since 2026-12-02 (PWA 1.5.0), a second one with its own gateway since 2026-12-25 (PWA 1.6.0, agent from `35be575`).
+- The launcher page is redesigned in release 1.6.0 (`docs/07_UI_UX.md`, "Launcher and preferences"). It runs on the second Mac since 2026-12-25 (web build `075f18e46c7c46c7`, image built from the working tree of branch `feat/launcher-layout`). The branch is not merged.
 - Optional owner setup and remembered browsers: see `docs/18_OWNER_SETUP_AND_TRUSTED_DEVICES.md`.
-- **NOT VERIFIED:** keyboard input effect, clipboard over the dial-out link, a real reboot with autostart, Safari and iOS, a second network, Cloudflare Free plan limits.
+- **NOT VERIFIED:** a real desktop session opened from the 1.6.0 launcher, keyboard input effect, clipboard over the dial-out link, a real reboot with autostart, Safari and iOS, a second network, Cloudflare Free plan limits.
 - **Not started:** Linux agent, Windows agent, signed installer and hardening (M3 to M5).
 - CI: `.github/workflows/ci.yml` runs the tests and the build on push and pull request. It does not run artifact, browser or device checks. See the Actions tab for results.
 
 Open work and owner decisions: `task.md`.
 
 ## Known limits and open issues
-Fixes made on 2026-12-22 are in source only: none is deployed, and none was tried in a real browser, on a real Mac or against a real `guacd`. They cover keyboard input (stuck V, long commits), `BLOCKED` for registered devices, the VNC input lock, the Mac agent liveness deadline, audit events and the trusted-device check. The agent fix needs a rebuilt agent, which needs Screen Recording and Accessibility granted again.
+Fixes made on 2026-12-22 run only on the second Mac. There the owner opened its desktop from a browser through the agent; the fixes themselves were not tried one by one, and nothing was tried against a real `guacd`. They cover keyboard input (stuck V, long commits), `BLOCKED` for registered devices, the VNC input lock, the Mac agent liveness deadline, audit events and the trusted-device check. On the first Mac the agent fix needs a rebuilt agent, which needs Screen Recording and Accessibility granted again.
 
+- After a gateway restart an open launcher page has no session any more, but keeps polling: registered devices show Unknown with the reason "The agent is not connected" until the page is reloaded (seen on 2026-12-25).
 - Soft-keyboard input is limited to 250 characters per second; a longer commit is rejected whole (`SOFT_TEXT_MAX_PER_SECOND` in `web/src/input.mjs`).
 - Under `BLOCKED`, only desktop sessions are refused. Pairing, device dial-in and listing still work; whether they should is an owner decision.
 - The Mac agent drops a link whose ping goes unanswered for 15 s, including a very congested one.
@@ -27,12 +30,15 @@ Fixes made on 2026-12-22 are in source only: none is deployed, and none was trie
 - Trusted-device store: a denied check rolls back the deletion of expired records, so turning the clock back could make one valid again.
 - `contracts/openapi.yaml` and `docs/04` do not describe the anonymous records or `deviceId` in `/api/history`; `docs/08` does.
 - `GatewayIntegrationTest.scopedForeignAppIsDeniedBeforeAndAfterConsumedIntentExpiry` failed once on 2026-12-22 and passed on rerun; cause unknown.
+- `test:browser` failed once on 2026-12-25 at "Generic offline page", while six suites ran at the same time. Cause unknown. The check now waits up to 5 s for the page and reports which page was shown; since then it passed in every run, also under that load.
 
 ## Code map
 | Path | What is there |
 | --- | --- |
 | `web/src/app.mjs` | PWA UI and session flow |
 | `web/src/input.mjs`, `soft-keyboard.mjs`, `touch-gestures.mjs`, `mobile-controls.mjs` | Keyboard, pointer and touch input |
+| `web/src/device-registry.mjs` | Device list rules: which device is offered, status, pairing helpers |
+| `web/src/page-scale.mjs` | Keeps pages at scale 1 on touch devices (owner decision, `docs/07`) |
 | `web/src/adapter.mjs` | Guacamole (VNC) backend |
 | `web/src/agent-*.mjs` | Host agent backend: protocol, input, video |
 | `web/src/clipboard-*.mjs` | Clipboard |
@@ -59,6 +65,8 @@ npm run test:gateway    # Java tests; JDK 17, downloads Maven on first use
 npm run build           # web and gateway, with dependency verification
 ```
 
+Browser checks are not in CI: `npm run test:browser`, `test:agent-browser`, `test:registry-browser`, `test:connect-browser` and `test:login-browser`. They need `RDG_PLAYWRIGHT_MODULE` (path of a `playwright-core` module) and `RDG_TEST_CHROMIUM` (path of a Chromium binary), and all but `test:connect-browser` need Java 17. That one uses the existing `web/dist` (run `npm run build:web` first); the others rebuild it, so run several at once only from separate copies, with a different `RDG_FIXTURE_PORT` for the first three. Run all five after a UI change.
+
 ## Read when needed
 | Task | Read |
 | --- | --- |
@@ -74,5 +82,5 @@ npm run build           # web and gateway, with dependency verification
 - The lower sections of `PROGRESS.md` and `docs/17` still say real-Mac release is blocked or that the work is on a branch.
 - `qa/acceptance-matrix.csv` does not include later observations.
 - `AI_AGENT_TASK_PROMPT.md` was written before the app existed.
-- `docs/01` to `docs/11` began as that specification. Some have been updated with the code (for example `docs/08`); 01, 02, 04, 05, 10 and 11 have not changed since 2026-10-02.
+- `docs/01` to `docs/11` began as that specification. Some have been updated with the code (for example `docs/08`); 02, 04, 05, 10 and 11 have not changed since 2026-10-02, and 01 only in its page-zoom rule.
 - `AGENTS.md` requires a signed Access JWT on every protected API and WebSocket upgrade. The trusted-browser mode and the `/agent/*` bypass are owner-approved exceptions recorded in `docs/18` and `docs/20`. They do not permit further exceptions.

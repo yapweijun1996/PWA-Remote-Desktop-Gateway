@@ -56,6 +56,9 @@ await page.routeWebSocket(/\/ws\/agent\//,socket=>{
   server.onClose((code,reason)=>socket.close({code,reason}));
 });
 const card=label=>page.locator('#deviceList .device',{has:page.getByRole('heading',{name:label,exact:true})});
+const openSettings=async()=>{if(!await page.locator('#connectionSettings').evaluate(node=>node.open))await page.locator('#connectionSettings > summary').click();};
+const chosen=async(target,name)=>check(await target.evaluate(node=>node.classList.contains('selected')&&node.querySelector('.device-choice').checked)&&await page.locator('#deviceList .device.selected').count()===1,name);
+const localCard=page.locator('#deviceList .device:not(.registered)');
 const refresh=async()=>{await page.locator('#refreshDevices').click();await until(async()=>!await page.locator('#refreshDevices').isDisabled(),'refresh finished');};
 
 try {
@@ -78,17 +81,22 @@ try {
   check(await page.locator('#deviceList .device.registered').count()===3,'Only well-formed registered devices are listed');
   check((await card('Office Mac').locator('.device-status strong').innerText())==='Online','A device the gateway reports ONLINE shows Online');
   check((await card('Lab Mac').locator('.device-status strong').innerText())==='Unknown','An unrecognised status shows Unknown, never Online');
-  check(await card('Lab Mac').getByRole('button',{name:'Prepare connection'}).isDisabled(),'An Unknown device cannot be chosen');
+  check(await card('Lab Mac').locator('.device-choice').isDisabled(),'An Unknown device cannot be chosen');
   const hostile=page.locator('#deviceList .device.registered').nth(1);
   check((await hostile.locator('h3').innerText()).includes('<img')&&await hostile.locator('h3 img').count()===0&&!await page.evaluate(()=>window.__xss),'A label is shown as text, never as markup');
-  check((await hostile.locator('.device-status strong').innerText())==='Offline'&&await hostile.getByRole('button',{name:'Prepare connection'}).isDisabled(),'An Offline device cannot be chosen');
+  check((await hostile.locator('.device-status strong').innerText())==='Offline'&&await hostile.locator('.device-choice').isDisabled(),'An Offline device cannot be chosen');
   check(!(await page.locator('#deviceList').innerHTML()).match(/10\.0\.0\.9|5900|evil\.example/),'Target-like fields in a listing are not rendered');
-  check(await page.locator('#deviceList .device.selected').count()===1&&await page.locator('#deviceList .device.selected.registered').count()===0,'The local device stays the default choice');
+  await chosen(card('Office Mac'),'A registered device that is Online is offered first');
   pass('Listing: Online/Offline/Unknown as reported, malformed entries dropped, labels as text, no target fields');
 
   // ---- choosing a registered device and connecting -------------------------------------------------------------------
-  await card('Office Mac').getByRole('button',{name:'Prepare connection'}).click();
-  check(await card('Office Mac').evaluate(node=>node.classList.contains('selected'))&&await page.locator('#deviceList .device.selected').count()===1,'The chosen registered device is the only selected card');
+  await localCard.locator('.device-choice').check();await refresh();
+  await chosen(localCard,'A choice made by hand stays after a refresh while an agent is Online');
+  await page.getByLabel('I agree to control or view this shared desktop.').check();
+  await card('Office Mac').locator('.device-choice').check();
+  await chosen(card('Office Mac'),'The chosen registered device is the only selected card');
+  check(!await page.locator('#consent').isChecked()&&await page.locator('#connect').isDisabled(),'The agreement is asked again for another device');
+  await openSettings();
   check((await page.locator('#connectDevice').innerText())==='Office Mac','The connect panel names the chosen device');
   check(await page.locator('#backendField').isHidden(),'The engine choice is not offered for a registered device');
   await page.getByLabel('I agree to control or view this shared desktop.').check();
@@ -105,7 +113,8 @@ try {
   // ---- polling and failed listings -----------------------------------------------------------------------------------
   double.devices=double.devices.map(device=>device.id===id(1)?{...device,status:'OFFLINE'}:device);
   await until(async()=>(await card('Office Mac').locator('.device-status strong').innerText())==='Offline','poll shows Offline',14000);
-  check(await page.locator('#connect').isDisabled(),'Open desktop is disabled once the chosen device is no longer Online');
+  check(await page.locator('#connect').isDisabled()&&(await page.locator('#connectHint').innerText()).includes('stopped answering'),'Open desktop is disabled, with the reason, once the chosen device is no longer Online');
+  await chosen(card('Office Mac'),'The chosen device is not swapped for another one when it goes Offline');
   double.devices=double.devices.map(device=>device.id===id(1)?{...device,status:'ONLINE'}:device);double.listFails=true;
   await until(async()=>(await card('Office Mac').locator('.device-status strong').innerText())==='Unknown','failed poll shows Unknown',14000);
   check((await page.locator('#deviceList .device.registered .device-status strong').allInnerTexts()).every(text=>text==='Unknown'),'A failed listing shows every device as Unknown, never a stale Online');
@@ -145,12 +154,20 @@ try {
   check(await card('Studio Mac').count()===1&&(await card('Studio Mac').locator('.device-status strong').innerText())==='Unknown','The new device is listed as Unknown until its agent connects');
   pass('Add device: validation, limits, code shown once with countdown, removed on close, expiry and pairing');
 
+  // ---- device menu ---------------------------------------------------------------------------------------------------
+  const menu=card('Studio Mac').locator('.device-menu'),menuOpen=()=>menu.evaluate(node=>node.open);
+  await menu.locator('summary').click();check(await menuOpen(),'The device menu opens');
+  await page.keyboard.press('Escape');check(!await menuOpen()&&await menu.locator('summary').evaluate(node=>node===document.activeElement),'Escape closes the menu and keeps the focus on its button');
+  await menu.locator('summary').click();await page.locator('h1').click();check(!await menuOpen(),'A click elsewhere closes the menu');
+  await chosen(card('Office Mac'),'Using the menu of one device does not choose it');
+  pass('Device menu: closes on Escape and on a click elsewhere, never changes the chosen device');
+
   // ---- revoke with confirmation --------------------------------------------------------------------------------------
   await card('Studio Mac').locator('.device-menu > summary').click();await card('Studio Mac').getByRole('button',{name:'Revoke device'}).click();
   check(await page.locator('#revokeDeviceDialog').evaluate(node=>node.open)&&(await page.locator('#revokeDeviceText').innerText()).includes('“Studio Mac”'),'Revoke asks first and names the device');
   await page.locator('#revokeDeviceDialog [data-close]').click();
   check(double.revoked.length===0&&await card('Studio Mac').count()===1,'Cancel revokes nothing');
-  await card('Office Mac').getByRole('button',{name:'Prepare connection'}).click();
+  await card('Office Mac').locator('.device-choice').check();
   await card('Office Mac').locator('.device-menu > summary').click();await card('Office Mac').getByRole('button',{name:'Revoke device'}).click();await page.locator('#confirmRevokeDevice').click();
   await until(async()=>await card('Office Mac').count()===0,'revoked card removed');
   check(JSON.stringify(double.revoked)===JSON.stringify([id(1)]),'Exactly the confirmed device is revoked');
@@ -160,8 +177,8 @@ try {
   pass('Revoke: confirmation names the device, cancel does nothing, confirm removes it and clears the choice');
 
   // ---- the local device still works beside registered ones ----------------------------------------------------------
-  await page.locator('#deviceList .device:not(.registered)').getByRole('button',{name:'Prepare connection'}).click();
-  check(await page.locator('#deviceList .device.selected:not(.registered)').count()===1&&await page.locator('#backendField').isVisible(),'The local device can be chosen again and offers its engine choice');
+  await localCard.locator('.device-choice').check();await openSettings();await chosen(localCard,'The local device is chosen');
+  check(await page.locator('#backendField').isVisible(),'The local device can be chosen again and offers its engine choice');
   await page.getByLabel('I agree to control or view this shared desktop.').check();await page.locator('#mode').selectOption('view');
   await page.getByRole('button',{name:'Open desktop',exact:true}).click();await waitState('CONNECTED');
   check(double.intentBodies.at(-1).deviceId===localId,'The local device connects with its own id');
@@ -169,12 +186,15 @@ try {
   pass('Local device: selectable again and connects as before');
 
   // ---- phone width ---------------------------------------------------------------------------------------------------
-  await page.setViewportSize({width:375,height:812});await page.locator('#addDevice').click();
+  await page.setViewportSize({width:375,height:812});
+  const bar=await page.evaluate(()=>{const box=id=>document.getElementById(id).getBoundingClientRect();return {devices:document.querySelectorAll('.device').length,longer:document.documentElement.scrollHeight>innerHeight,visible:box('connect').bottom<=innerHeight&&box('consent').top>=0};});
+  check(bar.devices>1&&bar.longer&&bar.visible,'The agreement and Open desktop stay on screen below a longer device list');
+  await page.locator('#addDevice').click();
   const overflow=await page.evaluate(()=>({page:document.documentElement.scrollWidth>document.documentElement.clientWidth,dialog:(()=>{const d=document.getElementById('addDeviceDialog');return d.scrollWidth>d.clientWidth;})()}));
   check(!overflow.page&&!overflow.dialog,'No horizontal scrolling at phone width with the dialog open');
   check(await page.locator('#addDevice').evaluate(node=>{const r=node.getBoundingClientRect();return r.width>=44&&r.height>=44;}),'Add device keeps a 44px tap target');
   await page.locator('#addDeviceDialog [data-close]').click();
-  pass('Phone width: no horizontal overflow, 44px tap target');
+  pass('Phone width: no horizontal overflow, 44px tap target, main action always on screen');
 
   check(errors.length===0,'Browser JavaScript errors: '+errors.join(';'));check(consoleErrors===0,'Unexpected console errors: '+consoleErrors);
   await writeArtifact('qa/implementation/registry-browser-results.json',JSON.stringify({status:'PASS',browser:browser.version(),build:JSON.parse(readFileSync('web/dist/build.json','utf8')).build,fixture:true,registryTestDouble:true,realMac:false,realAgent:false,results,errors,consoleErrors},null,2)+'\n');

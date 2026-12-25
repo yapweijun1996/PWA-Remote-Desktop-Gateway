@@ -1,8 +1,8 @@
 {
   "status": "PASS",
   "scope": "LOCAL_BROWSER_CONNECTION_LIFECYCLE_FIXTURE",
-  "browser": "151.0.7922.34",
-  "build": "045b4c19eb27f440",
+  "browser": "153.0.8010.12",
+  "build": "075f18e46c7c46c7",
   "fixture": true,
   "simulatedAPI": true,
   "simulatedGuacamole": true,

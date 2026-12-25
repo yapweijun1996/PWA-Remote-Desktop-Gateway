@@ -8,14 +8,16 @@ import {setupPreferences,loadTouchMode,saveTouchMode} from './preferences.mjs';
 import {NetworkHealth,connectionAssessment} from './connection-health.mjs';
 import {setupSoftKeyboard} from './soft-keyboard.mjs';
 import {setupMobileControls} from './mobile-controls.mjs';
+import {keepPageScale} from './page-scale.mjs';
 import {ClipboardMirror} from './clipboard-mirror.mjs';
 import {LocalClipboardSync} from './clipboard-sync.mjs';
-import {registeredDevices,connectable,statusTone,sameDevices,pairingOffer,secondsLeft,countdown,displayCode,pairingCommand,cleanLabel,PAIRABLE_TARGETS,POLL_MS,PAIRING_POLL_MS} from './device-registry.mjs';
+import {registeredDevices,connectable,statusTone,offeredDevice,sameDevices,pairingOffer,secondsLeft,countdown,displayCode,pairingCommand,cleanLabel,PAIRABLE_TARGETS,POLL_MS,PAIRING_POLL_MS} from './device-registry.mjs';
 
 const $=id=>document.getElementById(id),api=new GatewayAPI();
 let adapter=null,desktopIntentId=null,recoveryIntentId=null,device=null,diag=null,nodeId='',epoch=0,busy=false,update=null,updateSetup=false;
 // Registered devices (docs/20): what the gateway listed last, the local cards they are drawn next to, and the open pairing offer.
 let registered=[],localDevices=[],pairing=null,pairingTimer=null,revokeTarget=null,registryPolling=false;
+let deviceChosen=false;   // the owner picked the device; until then the launcher may still offer a better one
 let credentialSaving=false,trustedDevicesEnabled=false,trustedLoading=false,enrollmentRequired=false;
 const desktopBlockedMessage='notice.desktopBlocked';
 const platform=/Mac/.test(navigator.platform)?'mac':'windows';
@@ -66,7 +68,7 @@ function renderBackend(){
   $('clipboardHelp').setAttribute('data-i18n',agent?'clipboard.helpAgent':'clipboard.help');
   // The Command key code trial is a VNC experiment; the agent takes explicit modifier flags.
   $('commandKeyField').hidden=agent;$('commandKeyHelp').hidden=agent;
-  applyTranslations();renderAdvancedSummary();
+  applyTranslations();renderAdvancedSummary();renderConnection();
 }
 function applyCapabilities({control,clipboard}){
   $('keyboardBtn').disabled=!control;$('touchModeBtn').disabled=!control;
@@ -108,8 +110,29 @@ function pruneMessages(){for(const node of messages.keys())if(!node.isConnected)
 function setMessage(id,key,params={}){const node=typeof id==='string'?$(id):id;if(!node)return;messages.set(node,{key,params});node.textContent=t(key,typeof params==='function'?params():params);}
 function state(value,message,params={}){const known=Object.hasOwn(TRANSLATIONS.en,'status.'+value)?value:'ERROR';$('status').dataset.state=known;setMessage('status','status.'+known);
   // The top bar already shows the state word; the notice explains what to do next instead of repeating it.
-  setMessage('notice',message??(known==='READY'?(ownerSetup()?'notice.ownerReady':'notice.ready'):'status.'+known),params);}
-function syncConnectButton(){$('connect').disabled=busy||!device||!$('consent').checked||(device.kind==='registered'?!connectable(device)||!codecAvailable():diag?.desktopEnabled===false);$('connectHint').hidden=$('consent').checked;}
+  setNotice(message??(known==='READY'?(ownerSetup()?'notice.ownerReady':'notice.ready'):'status.'+known),params);}
+const QUIET_NOTICES=new Set(['notice.ownerReady','notice.ready','notice.verifying','notice.passwordRequired','status.STARTING','status.AUTH_CHECK','status.CONNECTING','status.CONNECTED']);
+const INFO_NOTICES=new Set(['notice.signIn','app.notice.sign_in_to_trust_this_browser','app.notice.node_signed_out_access_sign_out','registry.revoked']);
+/** Routine guidance is a quiet line under the title, an expected next step an information card, everything else an alert card. */
+function setNotice(key,params={}){$('notice').dataset.tone=QUIET_NOTICES.has(key)?'quiet':INFO_NOTICES.has(key)?'info':'alert';setMessage('notice',key,params);}
+/** Why a device cannot be opened now, as a wording key; null when it can. The gateway decides again on every request. */
+function deviceBlocker(item){
+  if(item.kind==='registered'){
+    if(diag?.desktopPolicy==='BLOCKED')return 'registry.blocked';
+    if(!codecAvailable())return 'registry.noCodec';
+    return connectable(item)?null:item.status==='OFFLINE'?'registry.offlineReason':'registry.unknownReason';
+  }
+  if(item.kind!=='local')return 'device.unknown';
+  if(diag?.desktopEnabled===false||item.desktopEnabled===false||item.status==='BLOCKED')return credentialMissing()?'device.blockedPassword':'device.blockedReason';
+  return null;
+}
+/** Open desktop is available for a usable device and a ticked agreement; the line beside it names what is missing. */
+function syncConnectButton(){
+  const blocker=device?deviceBlocker(device):null,consented=$('consent').checked,hint=blocker??(consented?null:'launch.connectHint');
+  $('connect').disabled=busy||!device||hint!==null;if(!busy)delete $('connect').dataset.busy;
+  $('connectHint').dataset.reason=blocker?'device':'consent';
+  if(hint)setMessage('connectHint',hint);else{messages.delete($('connectHint'));$('connectHint').textContent='';}
+}
 
 let versionMetadata={current:release,target:null};
 function renderVersion(metadata){
@@ -150,7 +173,7 @@ function updateState(value,quiet=false){
   const working=['CHECKING_UPDATE','UPDATING','RELOADING'].includes(value);
   $('checkUpdates').disabled=working;$('update').disabled=working;
   $('loader').hidden=!['UPDATING','RELOADING'].includes(value);setMessage('loaderTitle',value==='RELOADING'?'update.reloading':'update.updating');
-  syncVersionButton(value);
+  syncVersionButton(quiet?null:value);   // a quiet state was not asked for: the top bar keeps showing the version
   if(value!=='UP_TO_DATE'&&!quiet)$('updateBanner').hidden=false;else if(!versionMetadata.target)$('updateBanner').hidden=true;
   if($('updateBanner').hidden){delete $('moreBtn').dataset.updateDescription;$('moreBtn').removeAttribute('aria-description');}
   else{$('moreBtn').dataset.updateDescription=keys[value]??'update.available';$('moreBtn').setAttribute('aria-description',t($('moreBtn').dataset.updateDescription));}
@@ -176,11 +199,12 @@ function clearCredentialInput(){$('desktopPassword').value='';}
 function clearPrivate(){
   clearNetworkMeasurements();
   softKeyboard.close();
-  clearCredentialInput();registered=[];localDevices=[];clearPairing();revokeTarget=null;$('addDevice').hidden=true;desktopIntentId=null;recoveryIntentId=null;$('recoverConnection').hidden=true;diag=null;$('credentialSetup').hidden=true;CHANGE_CREDENTIAL_BTN.hidden=true;
+  clearCredentialInput();registered=[];localDevices=[];deviceChosen=false;clearPairing();revokeTarget=null;$('addDevice').hidden=true;desktopIntentId=null;recoveryIntentId=null;$('recoverConnection').hidden=true;diag=null;$('credentialSetup').hidden=true;CHANGE_CREDENTIAL_BTN.hidden=true;
   messages.delete($('credentialStatus'));$('credentialStatus').textContent='';$('trustedDevicesBtn').hidden=true;$('workspaceTrustedDevices').hidden=true;$('trustedDevicesList').replaceChildren();messages.delete($('trustedDevicesStatus'));$('trustedDevicesStatus').textContent='';
   workspaceLayout(false);
   adapter?.disconnect();adapter=null;device=null;$('localText').value='';$('remoteText').value='';clearClipboardBridges();setMessage('clipboardStatus','app.clipboardStatus.clipboard_cleared');
   $('surface').replaceChildren();$('deviceList').replaceChildren();messages.delete($('diagnostics'));$('diagnostics').textContent='';$('history').replaceChildren();
+  for(const id of ['connectDevice','connectDetail','connectStateText','connectChecked','credentialDevice']){messages.delete($(id));$(id).textContent='';}
   for(const d of document.querySelectorAll('dialog[open]'))d.close();
   $('workspace').hidden=true;$('launcher').hidden=false;$('prepare').hidden=true;pruneMessages();renderBackend();
 }
@@ -193,28 +217,60 @@ function rememberProfile(){try{localStorage.setItem(`rdg:profile:${nodeId}:${pla
 function loadProfile(){let p=platform==='mac'?'mac-native':'windows-native';try{const stored=localStorage.getItem(`rdg:profile:${nodeId}:${platform}`);if(['mac-native','windows-native','windows-alt-command'].includes(stored))p=stored;}catch{}$('profile').value=p;$('liveProfile').value=p;updateProfileHelp();updateCtrlPasteWarning();loadDisplayQuality();}
 function ownerSetup(){return diag?.desktopPolicy==='OWNER_SETUP';}
 function credentialSetupAllowed(){return ownerSetup()&&diag?.credentialSetupEnabled===true;}
+function credentialMissing(){return credentialSetupAllowed()&&diag.credentialConfigured!==true;}
 /** Ctrl stays Control in the native Windows profile, so copy/paste shortcuts would silently do nothing on the Mac: say so while the clipboard is enabled. */
 function updateCtrlPasteWarning(){renderAdvancedSummary();$('ctrlPasteWarning').hidden=!($('clipboardConsent').checked&&$('profile').value==='windows-native'&&$('mode').value==='control');}
 /** One-line recap of the collapsed advanced settings, so the values that will be used stay visible. */
 function renderAdvancedSummary(){
   const parts=[];if(!$('backendField').hidden&&$('backend').selectedOptions[0])parts.push($('backend').selectedOptions[0].textContent);
   if($('profile').selectedOptions[0])parts.push($('profile').selectedOptions[0].textContent);
-  parts.push(t($('clipboardConsent').checked?'launch.clipboardOn':'launch.clipboardOff'));
   $('advancedSummary').textContent=parts.join(' · ');
 }
 function updateProfileHelp(){
   const semantics=t($('profile').value==='windows-alt-command'?'profile.altHelp':'profile.nativeHelp');
   $('profileHelp').textContent=(ownerSetup()?t('profile.standard'):'')+semantics;
 }
-function prepareDevice(item){
-  device=item;$('prepare').hidden=false;$('consent').checked=false;$('connectDevice').textContent=item.label;syncConnectButton();markSelected();renderBackend();
+/** Makes a device the target. The agreement belongs to one device, so it is asked again for another one. */
+function prepareDevice(item){device=item;$('prepare').hidden=false;$('consent').checked=false;markSelected();renderBackend();}
+/** The owner's own pick. While a connection is being opened the target stays what it was. */
+function chooseDevice(item){
+  if(!busy&&!adapter&&deviceBlocker(item)===null){deviceChosen=true;if(item.id!==device?.id)prepareDevice(item);}
+  markSelected();
 }
-function markSelected(){for(const card of $('deviceList').querySelectorAll('.device'))card.classList.toggle('selected',Boolean(device)&&card.dataset.deviceId===device.id);}
+function markSelected(){
+  for(const row of $('deviceList').querySelectorAll('.device')){
+    const selected=device!==null&&row.dataset.deviceId===device.id,choice=row.querySelector('.device-choice');
+    row.classList.toggle('selected',selected);if(choice)choice.checked=selected;
+  }
+}
+/** Shows what is known about the chosen device: its reported state, and for the gateway's Mac that its desktop is untested. */
+function renderConnection(){
+  if(device){
+    const {key,tone}=deviceState(device),local=device.kind==='local';
+    $('connectDevice').textContent=device.label;setMessage('connectDetail','device.detail',deviceDetail(device,[selectedBackend()]));
+    $('connectState').dataset.tone=tone;setMessage('connectStateText',key);
+    $('connectFacts').hidden=!local||deviceBlocker(device)!==null;if(local)setMessage('connectChecked','device.checked',()=>({date:formatDate(device?.checkedAt)}));
+  }
+  syncConnectButton();
+}
+/** The state of an idle launcher follows the offered device: an agent needs no Screen Sharing password. */
+function idleState(){
+  if(device?.kind==='registered'||diag?.desktopEnabled!==false&&!credentialMissing())return ['READY'];
+  return credentialMissing()?['CREDENTIAL_REQUIRED','notice.passwordRequired']:['BLOCKED',desktopBlockedMessage];
+}
+function syncIdleState(){
+  const current=$('status').dataset.state,[value,message]=idleState();
+  if(!busy&&!adapter&&value!==current&&['READY','CREDENTIAL_REQUIRED','BLOCKED'].includes(current))state(value,message);
+}
+/** The password form can always be reached from the menu of the gateway's Mac; its name says whether a password is stored. */
 function renderCredentialSetup(){
   const allowed=credentialSetupAllowed(),configured=diag?.credentialConfigured===true;
-  $('credentialSetup').hidden=!allowed||configured;CHANGE_CREDENTIAL_BTN.hidden=!allowed||!configured;
-  setMessage('credentialTitle',configured?'credential.changeTitle':'credential.setupTitle');
-  $('cancelCredential').hidden=!configured;$('saveCredential').disabled=credentialSaving;
+  CHANGE_CREDENTIAL_BTN.hidden=!allowed;CHANGE_CREDENTIAL_BTN.dataset.i18n=configured?'actions.changeCredential':'credential.setupTitle';
+  CHANGE_CREDENTIAL_BTN.textContent=t(CHANGE_CREDENTIAL_BTN.dataset.i18n);setMessage('credentialTitle',configured?'credential.changeTitle':'credential.setupTitle');
+  // The password belongs to the gateway's own Mac, which need not be the chosen device: the form names it.
+  $('credentialDevice').textContent=localDevices.find(item=>item.kind==='local')?.label??'';
+  if(!allowed)$('credentialSetup').hidden=true;
+  $('cancelCredential').hidden=!configured&&!device;$('saveCredential').disabled=credentialSaving;
 }
 function sendCredential(){
   // GatewayAPI serializes synchronously; discard the extra password reference immediately.
@@ -264,33 +320,6 @@ async function revokeTrustedDevice(entry,button){
     await loadTrustedDevices();
   }catch(error){if(request===epoch&&!trustedLoginRequired(error)){button.disabled=false;setMessage('trustedDevicesStatus','app.trustedDevicesStatus.the_trusted_device_could_not_be');}}
 }
-const STATUS_ICONS=Object.freeze({
-  ok:'<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>',
-  warn:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2.5 20h19z"/><path d="M12 10v4m0 3h.01"/></svg>',
-  unknown:'<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7m0 3h.01"/></svg>'});
-/** Two separate facts: whether the gateway answers, and whether a desktop session has been verified (never assumed). */
-function deviceStatus(item,{blocked,needsCredential}){
-  const list=document.createElement('ul');list.className='device-status';
-  const row=(labelKey,stateKey,tone)=>{
-    const li=document.createElement('li');li.dataset.tone=tone;
-    const icon=document.createElement('span');icon.className='status-icon';icon.innerHTML=STATUS_ICONS[tone];   // constant SVG, no data
-    const label=document.createElement('span');label.className='status-label';setMessage(label,labelKey);
-    const value=document.createElement('strong');setMessage(value,stateKey);
-    li.append(icon,label,value);list.append(li);
-  };
-  if(item.kind==='local'){
-    row('device.gateway','device.state.reachable','ok');
-    row('device.desktop',needsCredential?'device.state.passwordNeeded':blocked?'device.state.blocked':'device.state.notTested',needsCredential||blocked?'warn':'unknown');
-  }else{row('device.gateway','device.state.unknown','unknown');row('device.desktop','device.state.unknown','unknown');}
-  return list;
-}
-function deviceEngines(){
-  const names=(diag?.backends??['vnc']).filter(name=>name==='agent'||name==='vnc');if(!names.length)return null;
-  const line=document.createElement('p');line.className='device-engines';
-  const label=document.createElement('span');setMessage(label,'device.engines');line.append(label,': ');
-  names.forEach((name,index)=>{if(index)line.append(' · ');const item=document.createElement('span');setMessage(item,'device.engine.'+name);line.append(item);});
-  return line;
-}
 // Text copied on this computer is sent to the Mac when the user returns to this window, so a right-click Paste on the Mac finds it.
 const clipboardSync=new LocalClipboardSync({read:()=>navigator.clipboard.readText(),focusTarget:window,visibilityTarget:document,visible:()=>document.visibilityState==='visible',
   send:async text=>{if(!adapter)throw new Error('CLIPBOARD_UNAVAILABLE');await adapter.sendClipboard(text);},
@@ -302,68 +331,69 @@ const clipboardSync=new LocalClipboardSync({read:()=>navigator.clipboard.readTex
 function clearClipboardBridges(){clipboardMirror.clear();clipboardSync.stop();}
 const CHANGE_CREDENTIAL_BTN=document.getElementById('changeCredential');   // one shared node that moves between the hidden holder and the device menu
 const DEVICE_ICON='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8m-4-4v4"/></svg>';
-const GEAR_ICON='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3h4l.8 3 2.8 1 2.5-.9 2 3.5-2.1 2.2v2.4l2.1 2.2-2 3.5-2.5-.9-2.8 1-.8 3h-4l-.8-3-2.8-1-2.5.9-2-3.5L4 13.2v-2.4L1.9 8.6l2-3.5 2.5.9 2.8-1z"/><circle cx="12" cy="12" r="3"/></svg>';
-/** Device-first list: one card per configured device with its own icon, two separate status facts and a settings menu. */
-function renderDevices(devices){
-  localDevices=devices;
-  $('deviceMenuHolder').append(CHANGE_CREDENTIAL_BTN);   // keep the shared button while cards are rebuilt
-  $('deviceList').replaceChildren();$('addDevice').hidden=!registryEnabled();
-  // A chosen registered device follows the newest listing; one that is no longer listed is not kept as a target.
-  if(device?.kind==='registered'){device=registered.find(item=>item.id===device.id)??null;if(!device)$('prepare').hidden=true;}
-  for(const item of devices){
-    const article=document.createElement('article');article.className='device';article.dataset.deviceId=item.id;
-    const head=document.createElement('div');head.className='device-head';
-    const icon=document.createElement('span');icon.className='device-icon';icon.innerHTML=DEVICE_ICON;   // constant SVG, no data
-    const names=document.createElement('div');names.className='device-names';
-    const title=document.createElement('h3');title.textContent=item.label;names.append(title);
-    if(item.kind==='local'){const platform=document.createElement('span');platform.className='device-platform';setMessage(platform,'device.platformMac');names.append(platform);}
-    head.append(icon,names);article.append(head);
-    const blocked=item.kind==='local'&&(item.desktopEnabled===false||item.status==='BLOCKED');
-    const needsCredential=credentialSetupAllowed()&&diag.credentialConfigured!==true;
-    article.append(deviceStatus(item,{blocked,needsCredential}));
-    if(item.kind==='local'){
-      const engines=deviceEngines();if(engines)article.append(engines);
-      const time=document.createElement('small');setMessage(time,'device.checked',()=>({date:formatDate(item.checkedAt)}));article.append(time);
-      const menu=document.createElement('details');menu.className='device-menu';
-      const summary=document.createElement('summary');summary.innerHTML=GEAR_ICON;summary.setAttribute('aria-label',t('device.settings'));summary.title=t('device.settings');summary.dataset.i18nLabel='device.settings';
-      const panel=document.createElement('div');panel.className='device-menu-panel';panel.append(CHANGE_CREDENTIAL_BTN);menu.append(summary,panel);head.append(menu);
-      const button=document.createElement('button');setMessage(button,'actions.prepare');button.className='primary';button.disabled=blocked;
-      if(blocked){button.dataset.i18nTitle=needsCredential?'device.blockedPasswordTitle':desktopBlockedMessage;button.title=t(button.dataset.i18nTitle);const reason=document.createElement('p');setMessage(reason,needsCredential?'device.blockedPassword':'device.blockedReason');article.append(reason);}
-      // With more than one device the local card needs its own way back to being the chosen one.
-      button.onclick=()=>{if(blocked)return;prepareDevice(item);};if(blocked||registered.length)article.append(button);
-      if(!blocked&&!device)prepareDevice(item);
-      if(device&&device.id===item.id)article.classList.add('selected');
-    }else{const link=document.createElement('a');link.href=item.launchUrl;setMessage(link,'actions.openNode');link.rel='noreferrer';article.append(link);}
-    $('deviceList').append(article);
-  }
-  for(const item of registered)$('deviceList').append(registeredCard(item));
-  markSelected();syncConnectButton();
-}
+const MENU_ICON='<svg viewBox="0 0 24 24" aria-hidden="true"><path stroke-width="3" d="M5 12h.01M12 12h.01M19 12h.01"/></svg>';
 const PLATFORM_KEYS=Object.freeze({macos:'device.platform.macos',windows:'device.platform.windows',linux:'device.platform.linux',unknown:'device.platform.unknown'});
 const STATUS_KEYS=Object.freeze({ONLINE:'device.state.online',OFFLINE:'device.state.offline',UNKNOWN:'device.state.unknown'});
-/** One card per registered device: the agent's reported state (never assumed), a revoke entry and a choose button. */
-function registeredCard(item){
-  const article=document.createElement('article');article.className='device registered';article.dataset.deviceId=item.id;
-  const head=document.createElement('div');head.className='device-head';
-  const icon=document.createElement('span');icon.className='device-icon';icon.innerHTML=DEVICE_ICON;   // constant SVG, no data
-  const names=document.createElement('div');names.className='device-names';
-  const title=document.createElement('h3');title.textContent=item.label;   // owner-typed text, never markup
-  const platform=document.createElement('span');platform.className='device-platform';setMessage(platform,PLATFORM_KEYS[item.targetOs]??PLATFORM_KEYS.unknown);names.append(title,platform);
-  const menu=document.createElement('details');menu.className='device-menu registry-menu';
-  const summary=document.createElement('summary');summary.innerHTML=GEAR_ICON;summary.setAttribute('aria-label',t('device.settings'));summary.title=t('device.settings');summary.dataset.i18nLabel='device.settings';
-  const panel=document.createElement('div');panel.className='device-menu-panel';
-  const revoke=document.createElement('button');revoke.type='button';revoke.className='subtle danger';setMessage(revoke,'registry.revoke');revoke.onclick=()=>{menu.open=false;askRevoke(item);};
-  panel.append(revoke);menu.append(summary,panel);head.append(icon,names,menu);article.append(head);
-  const tone=statusTone(item.status),list=document.createElement('ul');list.className='device-status';
-  const li=document.createElement('li');li.dataset.tone=tone;
-  const mark=document.createElement('span');mark.className='status-icon';mark.innerHTML=STATUS_ICONS[tone];   // constant SVG, no data
-  const label=document.createElement('span');label.className='status-label';setMessage(label,'device.agent');
-  const value=document.createElement('strong');setMessage(value,STATUS_KEYS[item.status]);li.append(mark,label,value);list.append(li);article.append(list);
-  const usable=connectable(item)&&codecAvailable();
-  if(!usable){const reason=document.createElement('p');setMessage(reason,!codecAvailable()?'registry.noCodec':item.status==='OFFLINE'?'registry.offlineReason':'registry.unknownReason');article.append(reason);}
-  const button=document.createElement('button');button.type='button';button.className='primary';setMessage(button,'actions.prepare');button.disabled=!usable;
-  button.onclick=()=>{if(usable)prepareDevice(item);};article.append(button);
-  return article;
+/** What the gateway or the device's agent reported, never assumed: a reachable gateway says nothing about its desktop. */
+function deviceState(item){
+  if(item.kind==='registered')return {key:STATUS_KEYS[item.status],tone:statusTone(item.status)};
+  if(item.kind!=='local')return {key:'device.state.unknown',tone:'unknown'};
+  if(deviceBlocker(item)===null)return {key:'device.state.notTested',tone:'unknown'};
+  return {key:credentialMissing()?'device.state.passwordNeeded':'device.state.blocked',tone:'warn'};
+}
+/** Wording parameters that tell devices apart: which computer it is and how its desktop is reached. A name never breaks across lines. */
+function deviceDetail(item,engines){
+  const name=key=>t(key).replaceAll(' ','\u00a0');
+  return ()=>({place:name(item.kind==='registered'?PLATFORM_KEYS[item.targetOs]??PLATFORM_KEYS.unknown:'device.place'),engine:engines.map(engine=>name('device.engine.'+engine)).join(' · ')});
+}
+function element(tag,className,...children){const node=document.createElement(tag);if(className)node.className=className;node.append(...children);return node;}
+function deviceMenu(name,...actions){
+  const summary=element('summary');summary.innerHTML=MENU_ICON;   // constant SVG, no data
+  summary.dataset.i18nLabel=summary.dataset.i18nTitle='device.settings';summary.title=t('device.settings');summary.setAttribute('aria-label',summary.title);summary.setAttribute('aria-describedby',name.id);
+  return element('details','device-menu',summary,element('div','device-menu-panel',...actions));
+}
+/** Closes the menu an action belongs to and leaves the focus on the menu's button. */
+function closeDeviceMenu(action){const menu=action.closest('.device-menu');if(menu){menu.open=false;menu.querySelector('summary').focus();}}
+/** One row per device: name, reported state and, when it cannot be opened, the reason. A radio covers the row; menu and link stay above it. */
+function deviceRow(item,index){
+  const row=element('article',item.kind==='registered'?'device registered':'device');row.dataset.deviceId=item.id;
+  const icon=element('span','device-icon');icon.innerHTML=DEVICE_ICON;   // constant SVG, no data
+  const name=element('h3');name.id='deviceName'+index;name.textContent=item.label;   // owner-typed text, never markup
+  const {key,tone}=deviceState(item),word=element('strong'),status=element('span','status',element('span','status-dot'),word);status.dataset.tone=tone;setMessage(word,key);
+  const facts=element('p','device-status',status);facts.id='deviceStatus'+index;
+  const copy=element('div','device-copy',name,facts);row.append(icon,copy);
+  if(item.kind!=='registered'&&item.kind!=='local'){
+    const link=element('a');link.href=item.launchUrl;link.rel='noreferrer';setMessage(link,'actions.openNode');copy.append(link);return row;
+  }
+  const engines=item.kind==='registered'?['agent']:(diag?.backends??['vnc']).filter(engine=>backendNames.includes(engine));
+  const detail=element('span','device-detail');setMessage(detail,'device.detail',deviceDetail(item,engines));facts.append(detail);
+  const blocker=deviceBlocker(item),choice=element('input','device-choice');choice.type='radio';choice.name='device';choice.disabled=blocker!==null;
+  choice.setAttribute('aria-labelledby',name.id);choice.setAttribute('aria-describedby',facts.id+(blocker?' deviceReason'+index:''));
+  if(blocker){const reason=element('p','device-reason');reason.id='deviceReason'+index;setMessage(reason,blocker);copy.append(reason);}
+  choice.onclick=choice.onchange=()=>chooseDevice(item);row.prepend(choice);
+  if(item.kind==='registered'){
+    const revoke=element('button','subtle danger');revoke.type='button';setMessage(revoke,'registry.revoke');
+    revoke.onclick=()=>{closeDeviceMenu(revoke);askRevoke(item);};row.append(deviceMenu(name,revoke));
+  }else if(credentialSetupAllowed())row.append(deviceMenu(name,CHANGE_CREDENTIAL_BTN));
+  return row;
+}
+/** Devices with a known state come first, the gateway's own Mac after them, links to other gateways last. */
+function renderDevices(devices){
+  localDevices=devices;const list=$('deviceList'),active=document.activeElement;
+  const rowOf=id=>[...list.children].find(row=>row.dataset.deviceId===id)??null;
+  // A status change rebuilds the rows: an open menu and the keyboard focus stay where they were.
+  const openMenu=list.querySelector('.device-menu[open]')?.closest('.device').dataset.deviceId,focused=list.contains(active)?active.closest('.device')?.dataset.deviceId:undefined;
+  const focusedControl=active?.matches('.device-choice')?'.device-choice':'.device-menu > summary';
+  $('deviceMenuHolder').append(CHANGE_CREDENTIAL_BTN);$('addDevice').hidden=!registryEnabled();
+  const shown=[...registered,...devices.filter(item=>item.kind==='local'),...devices.filter(item=>item.kind!=='local')];
+  list.replaceChildren(...shown.map(deviceRow));pruneMessages();
+  const menu=openMenu&&rowOf(openMenu)?.querySelector('.device-menu');if(menu)menu.open=true;
+  if(focused)rowOf(focused)?.querySelector(focusedControl)?.focus();
+  const offered=offeredDevice(shown,{current:device,manual:deviceChosen,consented:$('consent').checked,usable:item=>deviceBlocker(item)===null});
+  if(!offered){device=null;deviceChosen=false;$('prepare').hidden=true;syncConnectButton();}
+  else if(offered.id!==device?.id){deviceChosen=false;prepareDevice(offered);}
+  else{device=offered;markSelected();renderBackend();}
+  renderCredentialSetup();syncIdleState();
 }
 async function fetchRegistered(){return registryEnabled()?registeredDevices(await api.request('/api/registry/devices')):[];}
 /** Status follows the gateway while the launcher is visible and idle. A failed check shows UNKNOWN, never a stale ONLINE. */
@@ -424,7 +454,7 @@ async function revokeDevice(){
   const request=epoch;$('confirmRevokeDevice').disabled=true;
   try{
     await api.request('/api/registry/devices/'+item.id,{method:'DELETE'});if(request!==epoch)return;
-    registered=registered.filter(entry=>entry.id!==item.id);revokeTarget=null;renderDevices(localDevices);$('revokeDeviceDialog').close();setMessage('notice','registry.revoked',{label:item.label});
+    registered=registered.filter(entry=>entry.id!==item.id);revokeTarget=null;renderDevices(localDevices);$('revokeDeviceDialog').close();setNotice('registry.revoked',{label:item.label});
   }catch(error){if(request!==epoch||trustedLoginRequired(error))return;$('confirmRevokeDevice').disabled=false;setMessage('revokeDeviceStatus','registry.revokeFailed');}
 }
 async function refreshStatus(){
@@ -435,8 +465,9 @@ async function refreshStatus(){
     if(request!==epoch)return;diag=diagnostics;
     // The registry is listed separately; when it cannot be read its devices show UNKNOWN instead of a stale state.
     try{registered=await fetchRegistered();}catch{registered=registered.map(item=>({...item,status:'UNKNOWN'}));}
-    if(request!==epoch)return;renderDevices(devices);renderBackend();renderAdvancedSummary();
-  }catch{if(request===epoch)setMessage('notice','notice.refreshFailed');}
+    if(request!==epoch)return;renderDevices(devices);
+    if(messages.get($('notice'))?.key==='notice.refreshFailed')state(...idleState());
+  }catch{if(request===epoch)setNotice('notice.refreshFailed');}
   finally{button.disabled=false;delete button.dataset.busy;}
 }
 async function initialize(){
@@ -444,13 +475,13 @@ async function initialize(){
   try {
     const session=await api.bootstrap();if(request!==epoch)return;nodeId=session.nodeId;
     const [devices,diagnostics]=await Promise.all([api.request('/api/devices'),api.request('/api/diagnostics')]);
-    if(request!==epoch)return;diag=diagnostics;trustedDevicesEnabled=diag.trustedDevicesEnabled===true;loadProfile();loadBackend();renderBackend();renderCredentialSetup();$('trustedDevicesBtn').hidden=!trustedDevicesEnabled;$('workspaceTrustedDevices').hidden=!trustedDevicesEnabled;
+    if(request!==epoch)return;diag=diagnostics;trustedDevicesEnabled=diag.trustedDevicesEnabled===true;loadProfile();loadBackend();renderBackend();$('trustedDevicesBtn').hidden=!trustedDevicesEnabled;$('workspaceTrustedDevices').hidden=!trustedDevicesEnabled;
     try{registered=await fetchRegistered();}catch{registered=[];}
     if(request!==epoch)return;
     renderDevices(devices);
-    enrollmentRequired=false;$('logout').hidden=false;
-    const needsCredential=credentialSetupAllowed()&&diag.credentialConfigured!==true;
-    state(needsCredential?'CREDENTIAL_REQUIRED':diag.desktopEnabled===false?'BLOCKED':'READY',needsCredential?'notice.passwordRequired':diag.desktopEnabled===false?desktopBlockedMessage:ownerSetup()?'notice.ownerReady':'notice.ready');
+    // The password form opens by itself only when nothing can be opened without it.
+    enrollmentRequired=false;$('logout').hidden=false;$('credentialSetup').hidden=!credentialMissing()||device!==null;
+    state(...idleState());
     if(!updateSetup){updateSetup=true;try{update=await setupUpdates({api,onVersion:renderVersion,onAvailable:metadata=>{renderVersion(metadata);$('updateBanner').hidden=false;updateState('UPDATE_AVAILABLE');},onState:updateState,beforeUpdate:async()=>{if(!await end())throw new Error('UPDATE_FAILED');}});}catch{updateSetup=false;updateState('UPDATE_UNAVAILABLE',true);}}
   }catch(error){if(request!==epoch)return;if(error.message==='TRUSTED_DEVICE_REQUIRED'){trustedDevicesEnabled=true;enrollmentRequired=true;}state(navigator.onLine?'AUTH_REQUIRED':'OFFLINE',navigator.onLine?(trustedDevicesEnabled?'notice.signIn':'notice.accessFailed'):'notice.offline');$('reauth').hidden=false;}
   finally{if(request===epoch){busy=false;syncConnectButton();}}
@@ -479,7 +510,7 @@ async function connectionFailure(error){
   if(!await end(error.message,keys[error.message]??'error.unavailable'))return;
   const request=epoch;
   if(error.message==='CONTROL_BUSY'){
-    try{const status=await api.request('/api/session');if(request===epoch&&status.activeDesktop===true&&/^[A-Za-z0-9_-]{43}$/.test(status.activeDesktopIntentId??'')){recoveryIntentId=status.activeDesktopIntentId;$('recoverConnection').hidden=false;setMessage('notice','app.notice.this_browser_has_a_previous_connection');}}
+    try{const status=await api.request('/api/session');if(request===epoch&&status.activeDesktop===true&&/^[A-Za-z0-9_-]{43}$/.test(status.activeDesktopIntentId??'')){recoveryIntentId=status.activeDesktopIntentId;$('recoverConnection').hidden=false;setNotice('app.notice.this_browser_has_a_previous_connection');}}
     catch(failure){if(request===epoch)trustedLoginRequired(failure);}
   }
 }
@@ -495,9 +526,11 @@ async function recoverConnection(){
 }
 async function connect(){
   if(busy||adapter||!device)return;
-  if(device.kind==='registered'){if(!connectable(device)||!codecAvailable()){setMessage('notice',codecAvailable()?'registry.notOnline':'registry.noCodec');return;}}
-  else if(diag?.desktopEnabled===false||device.desktopEnabled===false||device.status==='BLOCKED'){state('BLOCKED',desktopBlockedMessage);return;}if(!$('consent').checked){setMessage('notice','app.notice.confirm_shared_desktop_consent_before_connecting');return;}
-  clearCredentialInput();recoveryIntentId=null;$('recoverConnection').hidden=true;const request=++epoch;busy=true;$('connect').disabled=true;state('CONNECTING');
+  const blocker=deviceBlocker(device);
+  if(blocker&&device.kind==='local'){state('BLOCKED',desktopBlockedMessage);return;}
+  if(blocker){setNotice(connectable(device)?blocker:'registry.notOnline');return;}
+  if(!$('consent').checked){setNotice('app.notice.confirm_shared_desktop_consent_before_connecting');return;}
+  clearCredentialInput();recoveryIntentId=null;$('recoverConnection').hidden=true;const request=++epoch;busy=true;$('connect').disabled=true;$('connect').dataset.busy='true';state('CONNECTING');
   try{
     const clipboard=$('clipboardConsent').checked&&$('mode').value==='control';
     await api.request('/api/clipboard-consent',{method:'POST',body:{enabled:clipboard}});if(request!==epoch)return;
@@ -533,8 +566,8 @@ function dialog(id){
 for(const button of document.querySelectorAll('[data-close]'))button.onclick=()=>button.closest('dialog').close();
 $('reauth').onclick=()=>trustedDevicesEnabled&&enrollmentRequired?location.assign('/login'):initialize();$('connect').onclick=connect;$('end').onclick=()=>end();$('recoverConnection').onclick=recoverConnection;
 $('credentialForm').onsubmit=saveCredential;
-CHANGE_CREDENTIAL_BTN.onclick=()=>{if(busy||adapter||!credentialSetupAllowed())return;clearCredentialInput();$('credentialSetup').hidden=false;messages.delete($('credentialStatus'));$('credentialStatus').textContent='';$('desktopPassword').focus();};
-$('cancelCredential').onclick=()=>{clearCredentialInput();$('credentialSetup').hidden=true;messages.delete($('credentialStatus'));$('credentialStatus').textContent='';CHANGE_CREDENTIAL_BTN.focus();};
+CHANGE_CREDENTIAL_BTN.onclick=()=>{if(busy||adapter||!credentialSetupAllowed())return;clearCredentialInput();closeDeviceMenu(CHANGE_CREDENTIAL_BTN);$('credentialSetup').hidden=false;messages.delete($('credentialStatus'));$('credentialStatus').textContent='';$('desktopPassword').focus();};
+$('cancelCredential').onclick=()=>{clearCredentialInput();$('credentialSetup').hidden=true;messages.delete($('credentialStatus'));$('credentialStatus').textContent='';closeDeviceMenu(CHANGE_CREDENTIAL_BTN);};
 $('trustedDevicesBtn').onclick=()=>{if(diag?.trustedDevicesEnabled!==true)return;dialog('trustedDevicesDialog');void loadTrustedDevices();};
 $('workspaceTrustedDevices').onclick=()=>{if(diag?.trustedDevicesEnabled!==true)return;dialog('trustedDevicesDialog');void loadTrustedDevices();};
 $('logout').onclick=async()=>{
@@ -553,7 +586,7 @@ $('logout').onclick=async()=>{
 $('release').onclick=()=>{adapter?.input?.pause();for(const b of document.querySelectorAll('[aria-pressed]'))b.setAttribute('aria-pressed','false');};
 $('pause').onclick=()=>{adapter?.input?.pause();controls.close({restoreFocus:true,resume:false});};$('keysBtn').onclick=()=>dialog('keysDialog');$('clipboardBtn').onclick=()=>dialog('clipboardDialog');
 const controls=setupMobileControls({button:$('moreBtn'),panel:$('workspaceMenu'),closeButton:$('closeWorkspacePanel'),
-  launcherSettings:$('connectionSettings'),workspaceSettings:$('workspaceAdvanced'),fullscreen:$('fullscreen'),getInput:()=>adapter?.input,
+  workspaceSettings:$('workspaceAdvanced'),fullscreen:$('fullscreen'),getInput:()=>adapter?.input,
   beforeOpen:()=>{clearCredentialInput();softKeyboard.close();$('keyboardNotice').hidden=true;},
   onOpen:()=>{renderNetworkMeasurements();clearInterval(metricsTimer);metricsTimer=setInterval(renderNetworkMeasurements,1000);},
   onClose:()=>{clearInterval(metricsTimer);metricsTimer=null;cancelNetworkProbe();}});
@@ -590,6 +623,9 @@ $('backend').onchange=()=>{rememberBackend();renderBackend();};
 $('profile').onchange=()=>{rememberProfile();updateProfileHelp();updateCtrlPasteWarning();};
 $('clipboardConsent').addEventListener('change',updateCtrlPasteWarning);
 $('refreshDevices').onclick=refreshStatus;
+// A device menu closes like a native one: a click elsewhere, or Escape with the focus back on its button.
+document.addEventListener('click',event=>{for(const menu of $('deviceList').querySelectorAll('.device-menu[open]'))if(!menu.contains(event.target))menu.open=false;});
+document.addEventListener('keydown',event=>{const menu=event.key==='Escape'&&!$('launcher').hidden?$('deviceList').querySelector('.device-menu[open]'):null;if(menu)closeDeviceMenu(menu);});
 $('addDevice').onclick=openAddDevice;$('addDeviceForm').onsubmit=createPairing;$('addDeviceDialog').addEventListener('close',clearPairing);
 $('confirmRevokeDevice').onclick=revokeDevice;$('revokeDeviceDialog').addEventListener('close',()=>{revokeTarget=null;});
 $('copyPairingCode').onclick=async()=>{if(!pairing)return;try{await navigator.clipboard.writeText(pairing.code);setMessage('addDeviceStatus','registry.codeCopied');}catch{setMessage('addDeviceStatus','registry.copyFailed');}};
@@ -658,6 +694,7 @@ onLocaleChange(()=>{
   if($('moreBtn').dataset.updateDescription)$('moreBtn').setAttribute('aria-description',t($('moreBtn').dataset.updateDescription));
   if(adapter?.input?.surface)adapter.input.surface.setAttribute('aria-label',t('workspace.surfaceLabel'));
 });
+keepPageScale();
 setupPreferences({onChange:()=>adapter?.input?.pause()});
 applyTranslations();renderTouchMode();renderVersion({current:release,target:null});
 void initialize();

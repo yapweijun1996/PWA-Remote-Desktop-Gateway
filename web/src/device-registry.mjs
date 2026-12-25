@@ -29,6 +29,19 @@ export function registeredDevices(list){
 export const connectable=device=>device?.kind==='registered'&&device.status==='ONLINE';
 export const statusTone=status=>status==='ONLINE'?'ok':status==='OFFLINE'?'warn':'unknown';
 
+/**
+ * Which device the launcher offers. Without a choice this is the first usable registered device, whose state is known,
+ * then the usable local one, whose desktop is untested. A listed choice stays, also when its device goes offline: the page
+ * never moves to another machine by itself. The one exception is its own pick of the local device, which gives way to a
+ * registered device that comes online while the owner has neither chosen a device nor agreed to connect.
+ */
+export function offeredDevice(devices,{current=null,manual=false,consented=false,usable=connectable}={}){
+  const online=devices.find(device=>device.kind==='registered'&&usable(device))??null;
+  const listed=current?devices.find(device=>device.id===current.id)??null:null;
+  if(!listed)return online??devices.find(usable)??null;
+  return listed.kind==='local'&&online&&!manual&&!consented?online:listed;
+}
+
 /** Order-independent change check so an unchanged poll does not rebuild the cards (and close an open menu). */
 export function sameDevices(a,b){
   if(a.length!==b.length)return false;

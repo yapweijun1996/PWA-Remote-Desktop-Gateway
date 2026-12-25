@@ -1,7 +1,7 @@
 {
   "status": "PASS",
-  "browser": "156.0.8078.4",
-  "build": "42b81df232d4e64b",
+  "browser": "153.0.8010.12",
+  "build": "075f18e46c7c46c7",
   "fixture": true,
   "registryTestDouble": true,
   "realMac": false,
@@ -33,6 +33,11 @@
       "level": "LOCAL_FIXTURE_WITH_REGISTRY_TEST_DOUBLE"
     },
     {
+      "test": "Device menu: closes on Escape and on a click elsewhere, never changes the chosen device",
+      "status": "PASS",
+      "level": "LOCAL_FIXTURE_WITH_REGISTRY_TEST_DOUBLE"
+    },
+    {
       "test": "Revoke: confirmation names the device, cancel does nothing, confirm removes it and clears the choice",
       "status": "PASS",
       "level": "LOCAL_FIXTURE_WITH_REGISTRY_TEST_DOUBLE"
@@ -43,7 +48,7 @@
       "level": "LOCAL_FIXTURE_WITH_REGISTRY_TEST_DOUBLE"
     },
     {
-      "test": "Phone width: no horizontal overflow, 44px tap target",
+      "test": "Phone width: no horizontal overflow, 44px tap target, main action always on screen",
       "status": "PASS",
       "level": "LOCAL_FIXTURE_WITH_REGISTRY_TEST_DOUBLE"
     }
