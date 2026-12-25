@@ -148,6 +148,21 @@ class SessionsTest {
         });
         desktop.attachBrowser(browser);time.advance(10);s.tick();assertTrue(closed.get());assertTrue(desktop.ended.get());
     }
+    /** Closing a browser can take seconds. The deadline check and everybody else's requests must not wait for it. */
+    @Test void aBrowserThatIsSlowToCloseHoldsUpNobodyElse() throws Exception {
+        var desktop=s.begin(app,intent("control").id);var closing=new CountDownLatch(1);var release=new CountDownLatch(1);
+        desktop.attachBrowser((javax.websocket.Session)java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),new Class<?>[]{javax.websocket.Session.class},(proxy,method,args)->{
+            if(method.getName().equals("isOpen"))return true;
+            if(method.getName().equals("close")){closing.countDown();release.await(30,TimeUnit.SECONDS);return null;}
+            throw new UnsupportedOperationException();
+        }));
+        var ending=CompletableFuture.runAsync(()->desktop.end("DISCONNECTED"));   // the device was lost: its thread holds no sessions lock
+        try {
+            assertTrue(closing.await(10,TimeUnit.SECONDS));
+            CompletableFuture.runAsync(()->{s.tick();s.status(app);}).get(10,TimeUnit.SECONDS);
+        }finally{release.countDown();}
+        ending.get(10,TimeUnit.SECONDS);
+    }
     @Test void viewOnlyRawInputAndClipboardLimits() {
         var view=s.begin(app,intent("view").id);var policy=new InputPolicy(view);
         for(String op:List.of("key","mouse","clipboard","blob","end","select","connect","file"))assertThrows(Failure.class,()->policy.validate(new org.apache.guacamole.protocol.GuacamoleInstruction(op,"0","1")));

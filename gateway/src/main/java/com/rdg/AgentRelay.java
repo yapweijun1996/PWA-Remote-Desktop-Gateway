@@ -96,6 +96,8 @@ final class AgentRelay implements WebSocket.Listener, AutoCloseable {
     }
 
     private String handshake(String token) {
+        // Cancelled while connecting: close() found no upstream to close. Without a hello the agent starts nothing.
+        if(closed){upstream.close();throw new Failure(401,"SESSION_EXPIRED");}
         try {
             upstream.sendText(AgentPolicy.hello(token,desktop.mode.equals("control"),desktop.clipboard)).get(2,TimeUnit.SECONDS);
             String first=ready.get(5,TimeUnit.SECONDS);

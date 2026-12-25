@@ -47,10 +47,10 @@ final class DeviceHub {
         private Link(Connection connection,Sink sink){this.connection=connection;this.sink=sink;}
         /** Forwards one already validated message. Nothing is queued: a link that is no longer current fails. */
         void send(String json) {
-            synchronized(DeviceHub.this) {
+            try{synchronized(DeviceHub.this) {
                 if(connection.sink!=sink||!connection.state.equals("SESSION"))throw new IllegalStateException("LINK_CLOSED");
                 connection.channel.send(json);
-            }
+            }}finally{flush();}   // a failed write can close the connection, and that ends this session
         }
         /** Ends the session but keeps the device connection; the agent releases every key and answers {@code ended}. */
         void end() {
@@ -59,7 +59,7 @@ final class DeviceHub {
                 connection.sink=null;connection.state="ENDING";connection.endingSince=clock.instant();
                 try{connection.channel.send("{\"t\":\"end\"}");}catch(Exception e){connection.drop();}
             }
-            flush();
+            // No flush: this link's sink is already detached, and Desktop.end calls this with its desktop locked.
         }
     }
 
@@ -72,15 +72,14 @@ final class DeviceHub {
 
         void onMessage(String text) {
             Sink forward=null;
-            synchronized(DeviceHub.this) {
+            try{synchronized(DeviceHub.this) {
                 if(state.equals("CLOSED")){/* already dropped: nothing more is read from it */}
                 else if(text==null||text.length()>(state.equals("SESSION")||state.equals("ENDING")?AgentPolicy.MAX_TEXT:4096)){drop();}
                 else if(live()&&acceptMetrics(text)){/* load numbers stay in the hub in every state */}
                 else if(state.equals("SESSION")&&!isControl(text))forward=sink;
                 else if(state.equals("ENDING")&&!isControl(text)){/* late traffic of the finished session: discarded */}
                 else control(text);
-            }
-            flush();
+            }}finally{flush();}
             if(forward!=null){forward.text(text);delivered(forward);}
         }
         void onBinary(ByteBuffer frame) {
@@ -100,7 +99,8 @@ final class DeviceHub {
         private void delivered(Sink to) {
             synchronized(DeviceHub.this) {
                 Instant now=clock.instant();
-                if(sink!=to||!state.equals("SESSION")||now.isBefore(receiptAt.plus(RECEIPT_INTERVAL)))return;
+                // The interval counts only while the clock runs forward; set back, it would pause the receipts until it caught up.
+                if(sink!=to||!state.equals("SESSION")||(!now.isBefore(receiptAt)&&now.isBefore(receiptAt.plus(RECEIPT_INTERVAL))))return;
                 receiptAt=now;
                 try{channel.send("{\"t\":\"alive\"}");}catch(Exception e){drop();}
             }
@@ -147,7 +147,13 @@ final class DeviceHub {
         }
     }
 
+    /**
+     * Tells the sinks of ended sessions. Every locked step that can close a connection is followed by this, with neither the hub
+     * nor a desktop locked: a sink ends its desktop, which takes other locks. Closing a socket calls onClose on the same thread
+     * before it returns, so this is reached under the hub lock too; then the caller that took the lock flushes after releasing it.
+     */
     private void flush() {
+        if(Thread.holdsLock(this))return;
         List<Sink> sinks;
         synchronized(this){if(closedSinks.isEmpty())return;sinks=List.copyOf(closedSinks);closedSinks.clear();}
         for(Sink s:sinks)try{s.closed();}catch(Exception ignored){}

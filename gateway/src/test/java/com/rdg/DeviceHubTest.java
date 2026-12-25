@@ -13,10 +13,17 @@ class DeviceHubTest {
     Fixtures.Time clock=new Fixtures.Time();
     DeviceRegistry registry;DeviceHub hub;
 
+    /** Behaves like Tomcat's socket: closing it calls onClose at once, on the closing thread. */
     static final class Peer implements DeviceHub.Channel {
-        final List<String> received=new ArrayList<>();boolean closed;
-        public void send(String json){if(closed)throw new IllegalStateException();received.add(json);}
-        public void close(){closed=true;}
+        final List<String> received=new ArrayList<>();boolean closed;DeviceHub.Connection connection;Runnable closing=()->{};
+        /** Writing a message with this text fails: the socket closes and, unless {@code silent}, the write throws. */
+        String failing;boolean silent;
+        public void send(String json) {
+            if(closed)throw new IllegalStateException();
+            if(failing==null||!json.contains(failing)){received.add(json);return;}
+            close();if(!silent)throw new IllegalStateException();
+        }
+        public void close(){if(closed)return;closed=true;closing.run();if(connection!=null)connection.onClose();}
     }
     record Device(String id,KeyPair keys){}
 
@@ -30,7 +37,7 @@ class DeviceHubTest {
     String nonceOf(Peer peer)throws Exception{JsonNode m=Config.JSON.readTree(peer.received.get(peer.received.size()-1));assertEquals("challenge",m.path("t").asText());return m.path("nonce").asText();}
     String sign(KeyPair keys,String nonceB64)throws Exception{var s=Signature.getInstance("Ed25519");s.initSign(keys.getPrivate());s.update(Base64.getDecoder().decode(nonceB64));return Base64.getEncoder().encodeToString(s.sign());}
     DeviceHub.Connection connect(Device d,Peer peer)throws Exception {
-        var c=hub.open(peer);c.onMessage("{\"t\":\"hello\",\"deviceId\":\""+d.id()+"\"}");
+        var c=hub.open(peer);peer.connection=c;c.onMessage("{\"t\":\"hello\",\"deviceId\":\""+d.id()+"\"}");
         c.onMessage("{\"t\":\"proof\",\"signature\":\""+sign(d.keys(),nonceOf(peer))+"\"}");return c;
     }
 
@@ -132,6 +139,101 @@ class DeviceHubTest {
         clock.advance(DeviceHub.RECEIPT_INTERVAL.toSeconds());c.onMessage("{\"t\":\"status\",\"secureInput\":false,\"sent\":1}");assertEquals(2,receipts.getAsLong(),"text counts too");
         clock.advance(DeviceHub.RECEIPT_INTERVAL.toSeconds());link.end();c.onBinary(java.nio.ByteBuffer.allocate(20));
         assertEquals(2,receipts.getAsLong(),"nothing after the end of the session");assertEquals("{\"t\":\"end\"}",peer.received.get(peer.received.size()-1));
+    }
+
+    /** The gateway's clock can be set back during a session; an agent that hears nothing until it has caught up drops a healthy link. */
+    @Test void aClockThatIsSetBackDoesNotPauseTheReceipts() throws Exception {
+        String alive="{\"t\":\"alive\"}";var d=pair("o","Mac");var peer=new Peer();var c=connect(d,peer);hub.attach(d.id(),new Recorder());
+        java.util.function.IntSupplier afterAFrame=()->{c.onBinary(java.nio.ByteBuffer.allocate(20));return Collections.frequency(peer.received,alive);};
+        clock.advance(DeviceHub.RECEIPT_INTERVAL.toSeconds());assertEquals(1,afterAFrame.getAsInt());
+        clock.now=clock.now.minusSeconds(20);assertEquals(2,afterAFrame.getAsInt(),"at once, not 25 s later");
+        assertEquals(2,afterAFrame.getAsInt(),"still not one per frame");
+        clock.advance(DeviceHub.RECEIPT_INTERVAL.toSeconds());assertEquals(3,afterAFrame.getAsInt());
+    }
+
+    interface Ending {void run(Device d,Peer peer,DeviceHub.Connection c,DeviceHub.Link link) throws Exception;}
+
+    /** A sink ends a desktop, which takes other locks and may wait for a browser: with the hub lock held, every other device would wait too. */
+    @Test void howeverASessionEndsItsSinkIsToldOnceAndNeverUnderTheHubLock() throws Exception {
+        String key="{\"t\":\"k\"}";var ways=new LinkedHashMap<String,Ending>();
+        ways.put("the device dials in again",(d,peer,c,link)->connect(d,new Peer()));
+        ways.put("the device dials in again and is lost at once",(d,peer,c,link)->{var next=new Peer();next.failing="ready";assertThrows(IllegalStateException.class,()->connect(d,next));});
+        ways.put("an oversized message",(d,peer,c,link)->c.onMessage("x".repeat(AgentPolicy.MAX_TEXT+1)));
+        ways.put("a message in the wrong state",(d,peer,c,link)->c.onMessage("{\"t\":\"ended\"}"));
+        ways.put("a receipt that cannot be written",(d,peer,c,link)->{peer.failing="alive";clock.advance(DeviceHub.RECEIPT_INTERVAL.toSeconds());c.onBinary(java.nio.ByteBuffer.allocate(20));});
+        ways.put("input that cannot be written",(d,peer,c,link)->{peer.failing=key;assertThrows(IllegalStateException.class,()->link.send(key));});
+        ways.put("input that is lost without an error",(d,peer,c,link)->{peer.failing=key;peer.silent=true;link.send(key);});
+        for(var way:ways.entrySet()) {
+            var d=pair("o",way.getKey());var peer=new Peer();var c=connect(d,peer);var underTheLock=new ArrayList<Boolean>();
+            var link=hub.attach(d.id(),new DeviceHub.Sink() {
+                public void text(String json){}
+                public void binary(java.nio.ByteBuffer frame){}
+                public void closed(){underTheLock.add(Thread.holdsLock(hub));}
+            });
+            way.getValue().run(d,peer,c,link);assertEquals(List.of(false),underTheLock,way.getKey());
+        }
+    }
+
+    /** Link.end runs while its desktop is locked. Ending another desktop from there could wait for a thread that waits for the first one. */
+    @Test void endingALinkLeavesOtherSessionsToTheThreadThatEndedThem() throws Exception {
+        var a=pair("o","MacA");var b=pair("o","MacB");connect(a,new Peer());var cb=connect(b,new Peer());
+        var link=hub.attach(a.id(),new Recorder());var other=new Recorder();hub.attach(b.id(),other);
+        synchronized(hub){cb.onClose();}   // MacB is lost and its own thread has not told the session yet
+        link.end();assertEquals(0,other.closed);
+        hub.sweep();assertEquals(1,other.closed);
+    }
+
+    Sessions sessions(Config config,Audit audit) {var s=new Sessions(config,clock,clock.nano::get,audit);s.useRegistry(registry);return s;}
+    /** Admitted for a browser of its own, not yet linked to the device. */
+    Sessions.Desktop desktop(Sessions sessions,Device d) {
+        var app=sessions.bootstrap(new AccessVerifier.Identity("o",clock.instant().plusSeconds(3600)),null).getValue();
+        return sessions.begin(app,sessions.intent(app,d.id(),"control","mac-native",DisplayQuality.BALANCED.id,"agent").id,"agent");
+    }
+
+    /**
+     * Two Macs in session: one dials in again while the other's viewer ends. The first thread holds the hub lock and has a desktop to
+     * end; the second is ending a desktop and wants the hub lock. If each waits for the other, the gateway answers nobody any more.
+     */
+    @Test void aReturningDeviceAndAnEndingSessionNeverWaitForEachOther() throws Exception {
+        var a=pair("o","MacA");var b=pair("o","MacB");var replaced=new Peer();connect(a,replaced);connect(b,new Peer());
+        var config=Fixtures.config(dir.resolve("gateway"),4822,"https://gateway.fixture.test");
+        try(var audit=new Audit(config.stateDir(),clock,config.nodeId())) {
+            var sessions=sessions(config,audit);var desktops=List.of(desktop(sessions,a),desktop(sessions,b));
+            for(var desktop:desktops) {   // wired as in AgentRelay: a lost device ends the desktop, an ended desktop ends the link
+                var link=hub.attach(desktop.device,new DeviceHub.Sink() {
+                    public void text(String json){}
+                    public void binary(java.nio.ByteBuffer frame){}
+                    public void closed(){desktop.end("DISCONNECTED");}
+                });
+                desktop.attachUpstream(link::end);
+            }
+            var ending=new Thread(()->sessions.endDesktop(desktops.get(1).app,"USER_ENDED"));
+            var returning=new Thread(()->{try{connect(a,new Peer());}catch(Exception e){throw new AssertionError(e);}});
+            var threads=java.lang.management.ManagementFactory.getThreadMXBean();
+            replaced.closing=()->{   // in the returning thread, with the hub lock held: go on once the other thread wants that lock
+                ending.start();
+                for(int n=0;n<10_000&&threads.getThreadInfo(ending.getId()).getLockOwnerId()!=returning.getId();n++)java.util.concurrent.locks.LockSupport.parkNanos(1_000_000);
+            };
+            ending.setDaemon(true);returning.setDaemon(true);returning.start();returning.join(10_000);ending.join(10_000);
+            assertFalse(returning.isAlive()||ending.isAlive(),"each waits for a lock that the other one holds");
+            for(var desktop:desktops)assertTrue(desktop.ended.get());
+            assertEquals("ONLINE",hub.status(a.id()));
+        }
+    }
+
+    /** The viewer gives up after the session was admitted and before the link to the Mac exists, so there was nothing to end yet. */
+    @Test void aSessionCancelledWhileConnectingNeverStartsOnTheDevice() throws Exception {
+        System.setProperty("jdk.httpclient.allowRestrictedHeaders","host");   // read once, when AgentRelay starts the JDK client; the gateway tests need it
+        var d=pair("o","Mac");var peer=new Peer();var c=connect(d,peer);
+        var config=Fixtures.config(dir.resolve("gateway"),4822,"https://gateway.fixture.test");
+        try(var audit=new Audit(config.stateDir(),clock,config.nodeId())) {
+            var desktop=desktop(sessions(config,audit),d);var relay=new AgentRelay(config,desktop,null,new AgentPolicy(desktop));
+            desktop.pending(relay);desktop.end("USER_ENDED");
+            var failure=assertThrows(Failure.class,()->relay.connectDevice(hub,d.id()));
+            assertEquals(List.of("{\"t\":\"end\"}"),peer.received.subList(2,peer.received.size()),"after challenge and ready: no hello, so no capture");
+            assertEquals("SESSION_EXPIRED",failure.code);
+            c.onMessage("{\"t\":\"ended\"}");assertDoesNotThrow(()->hub.attach(d.id(),new Recorder()),"the Mac is free for the next viewer");
+        }
     }
 
     @Test void sessionTrafficOutsideASessionIsAViolationAndDeviceLossClosesTheSink() throws Exception {
