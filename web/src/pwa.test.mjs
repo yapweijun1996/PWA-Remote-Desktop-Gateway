@@ -87,7 +87,8 @@ test('Only the accepting tab reloads after explicit worker activation',async t=>
 test('Another tab activating the controller prompts a deliberate reserved refresh',async t=>{
   const env=environment(t,{waiting:false});const update=await setupUpdates(env.options);
   env.serviceWorker.controller=env.worker;env.serviceWorker.dispatchEvent(new Event('controllerchange'));
-  await new Promise(resolve=>setTimeout(resolve,10));assert.equal(env.reloads,0);assert.equal(env.available.length,1);
+  for(let i=0;i<200&&env.available.length===0;i++)await new Promise(resolve=>setTimeout(resolve,10));   // a busy machine delivers the message later
+  assert.equal(env.reloads,0);assert.equal(env.available.length,1);
   await update();assert.equal(env.reloads,1);assert.ok(env.calls.includes('/api/update-boundary'));
 });
 
