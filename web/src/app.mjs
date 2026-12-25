@@ -371,11 +371,11 @@ function deviceRow(item,index){
   choice.setAttribute('aria-labelledby',name.id);choice.setAttribute('aria-describedby',facts.id+(blocker?' deviceReason'+index:''));
   if(blocker){const reason=element('p','device-reason');reason.id='deviceReason'+index;setMessage(reason,blocker);copy.append(reason);}
   choice.onclick=choice.onchange=()=>chooseDevice(item);row.prepend(choice);
-  if(item.kind==='registered'||reportsLoad(item))row.append(metricsPanel(item));
   if(item.kind==='registered'){
     const revoke=element('button','subtle danger');revoke.type='button';setMessage(revoke,'registry.revoke');
     revoke.onclick=()=>{closeDeviceMenu(revoke);askRevoke(item);};row.append(deviceMenu(name,revoke));
   }else if(credentialSetupAllowed())row.append(deviceMenu(name,CHANGE_CREDENTIAL_BTN));
+  if(connectable(item)||reportsLoad(item))row.append(metricsPanel(item));   // a device that is not Online already says why
   return row;
 }
 /** Devices with a known state come first, the gateway's own Mac after them, links to other gateways last. */

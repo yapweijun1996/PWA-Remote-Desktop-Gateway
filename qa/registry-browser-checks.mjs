@@ -118,7 +118,7 @@ try {
   setLoad(1,load(41,null));setLoad(3,load(77));await refresh();
   check(await metric('Office Mac','cpu')==='41%'&&await metric('Office Mac','gpu')==='N/A'&&await metric('Office Mac','memory')==='41%'&&await metric('Office Mac','disk')==='92%','Reported numbers are shown and an unreadable one is N/A');
   check(await card('Office Mac').locator('[data-metric="disk"]').getAttribute('data-level')==='high','A nearly full disk is marked');
-  check(await noLoad(card('Lab Mac')),'Numbers of a device that is not Online are not shown');
+  check(await card('Lab Mac').locator('.device-metrics').count()===0,'Numbers of a device that is not Online are not shown');
   await card('Office Mac').locator('.device-menu > summary').click();setLoad(1,load(63));
   await until(async()=>await metric('Office Mac','cpu')==='63%','poll updates the numbers',14000);
   check(await card('Office Mac').locator('.device-menu').evaluate(node=>node.open),'New numbers do not close an open menu');
@@ -126,6 +126,7 @@ try {
   for(const [name,width,height] of [['desktop',1280,900],['phone',375,812]]){
     await page.setViewportSize({width,height});
     check(!await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth),'No horizontal scrolling with load numbers: '+name);
+    check(await card('Office Mac').evaluate(row=>row.querySelector('.device-menu').getBoundingClientRect().bottom<=row.querySelector('.device-metrics').getBoundingClientRect().top),'The menu stays beside the name, above the load numbers: '+name);
     await card('Office Mac').scrollIntoViewIfNeeded();await page.screenshot({path:`output/playwright/metrics-${name}-TESTDATA.png`,fullPage:true});
   }
   await page.setViewportSize({width:1280,height:900});
@@ -160,7 +161,7 @@ try {
   double.devices=double.devices.map(device=>device.id===id(1)?{...device,status:'ONLINE'}:device);double.listFails=true;
   await until(async()=>(await card('Office Mac').locator('.device-status strong').innerText())==='Unknown','failed poll shows Unknown',14000);
   check((await page.locator('#deviceList .device.registered .device-status strong').allInnerTexts()).every(text=>text==='Unknown'),'A failed listing shows every device as Unknown, never a stale Online');
-  check(await metric('Office Mac','cpu')==='Unknown','A failed listing takes the load numbers off the page');
+  check(await page.locator('#deviceList .device.registered .device-metrics').count()===0,'A failed listing takes the load numbers off the page');
   double.listFails=false;await refresh();
   check((await card('Office Mac').locator('.device-status strong').innerText())==='Online','A manual refresh shows the reported state again');
   pass('Polling: status follows the gateway within the poll interval; a failed listing shows Unknown');
