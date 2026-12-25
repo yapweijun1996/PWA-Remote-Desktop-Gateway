@@ -10,8 +10,8 @@ A browser (PWA) remote desktop for the owner's Macs: vanilla JavaScript client, 
 ## Current state
 - Two desktop backends: Apache Guacamole 1.6.0 with `guacd` (VNC), and a macOS host agent that streams H.264 through a validating gateway relay.
 - Multi-device mode (pairing code, dial-out agent, device list, revoke) is implemented for macOS and live on one Mac. It is off unless `RDG_DEVICE_REGISTRY_ENABLED=true`.
-- Device load (CPU, GPU, RAM, SSD) on the registered-device cards: in source since 2026-12-25, **not deployed**. It needs the registry mode, a new gateway and a rebuilt agent on each Mac.
-- Load of the gateway's own Linux host on the local device card (`HostMetrics.java`, `RDG_HOST_METRICS_ENABLED`, default off, set through `compose.linux-host.yaml`): in source since 2026-12-25, **not deployed**. For a host that is also the desktop, such as the Ubuntu guest; GPU shows N/A.
+- Device load (CPU, GPU, RAM, SSD) on the registered-device cards: in source and live on the Ubuntu guest since 2026-12-25 (`62ef12a`). It needs the registry mode, a new gateway and a rebuilt agent on each Mac.
+- Load of the gateway's own Linux host on the local device card (`HostMetrics.java`, `RDG_HOST_METRICS_ENABLED`, default off, set through `compose.linux-host.yaml`): in source and live on the Ubuntu guest since 2026-12-25 (`62ef12a`). For a host that is also the desktop, such as the Ubuntu guest; GPU shows N/A.
 - Optional owner setup and remembered browsers: see `docs/18_OWNER_SETUP_AND_TRUSTED_DEVICES.md`.
 - **NOT VERIFIED:** keyboard input effect, clipboard over the dial-out link, a real reboot with autostart, Safari and iOS, a second network, Cloudflare Free plan limits.
 - **Not started:** Linux agent, Windows agent, signed installer and hardening (M3 to M5).
