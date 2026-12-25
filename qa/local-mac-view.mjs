@@ -61,7 +61,8 @@ async function run() {
     return result.keysyms && Object.keys(result.keysyms).length === 0;
   });
   if (!diagnostics) throw new Error('Pilot calibration must stay unavailable');
-  await page.getByRole('button', {name: 'Prepare connection', exact: true}).click();
+  // This pilot proves the gateway's own Mac over Screen Sharing, also when a paired agent is offered first.
+  await page.locator('#deviceList .device:not(.registered) .device-choice').check();
   await page.locator('#mode').selectOption('view');
   await page.locator('#clipboardConsent').uncheck();
   await page.getByLabel('I agree to control or view this shared desktop.').check();

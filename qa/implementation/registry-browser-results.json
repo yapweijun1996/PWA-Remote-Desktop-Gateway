@@ -1,7 +1,7 @@
 {
   "status": "PASS",
-  "browser": "160.0.8195.19",
-  "build": "0f0fc1cc28b4e128",
+  "browser": "153.0.8010.12",
+  "build": "a54be621bd0bc2da",
   "fixture": true,
   "registryTestDouble": true,
   "realMac": false,
@@ -13,12 +13,17 @@
       "level": "LOCAL_FIXTURE_WITH_REGISTRY_TEST_DOUBLE"
     },
     {
+      "test": "Local load: shown only when reported, updated in place without a registry, removed when it cannot be read",
+      "status": "PASS",
+      "level": "LOCAL_FIXTURE_WITH_REGISTRY_TEST_DOUBLE"
+    },
+    {
       "test": "Listing: Online/Offline/Unknown as reported, malformed entries dropped, labels as text, no target fields",
       "status": "PASS",
       "level": "LOCAL_FIXTURE_WITH_REGISTRY_TEST_DOUBLE"
     },
     {
-      "test": "Load numbers: shown only for an Online device, Unknown when missing, updated in place, no overflow",
+      "test": "Load numbers: shown only for an Online device, one line when missing, updated in place, no overflow",
       "status": "PASS",
       "level": "LOCAL_FIXTURE_WITH_REGISTRY_TEST_DOUBLE"
     },
@@ -38,6 +43,11 @@
       "level": "LOCAL_FIXTURE_WITH_REGISTRY_TEST_DOUBLE"
     },
     {
+      "test": "Device menu: closes on Escape and on a click elsewhere, never changes the chosen device",
+      "status": "PASS",
+      "level": "LOCAL_FIXTURE_WITH_REGISTRY_TEST_DOUBLE"
+    },
+    {
       "test": "Revoke: confirmation names the device, cancel does nothing, confirm removes it and clears the choice",
       "status": "PASS",
       "level": "LOCAL_FIXTURE_WITH_REGISTRY_TEST_DOUBLE"
@@ -48,7 +58,27 @@
       "level": "LOCAL_FIXTURE_WITH_REGISTRY_TEST_DOUBLE"
     },
     {
-      "test": "Phone width: no horizontal overflow, 44px tap target",
+      "test": "Phone width: no horizontal overflow, 44px tap target, main action always on screen",
+      "status": "PASS",
+      "level": "LOCAL_FIXTURE_WITH_REGISTRY_TEST_DOUBLE"
+    },
+    {
+      "test": "Ended session: every way to notice it says so, stops asking and recovers with one click; the agent is never blamed; a launcher without a registry names a silent gateway too",
+      "status": "PASS",
+      "level": "LOCAL_FIXTURE_WITH_REGISTRY_TEST_DOUBLE"
+    },
+    {
+      "test": "Silent gateway: its state and the devices are Unknown with the honest reason, and the page recovers by itself; after a restart it says that access ended",
+      "status": "PASS",
+      "level": "LOCAL_FIXTURE_WITH_REGISTRY_TEST_DOUBLE"
+    },
+    {
+      "test": "Expired sign-in: named as such, the redirect is not followed and the button loads the page",
+      "status": "PASS",
+      "level": "LOCAL_FIXTURE_WITH_REGISTRY_TEST_DOUBLE"
+    },
+    {
+      "test": "Too many verifications: the refusal of the gateway asks to wait, not to sign in again",
       "status": "PASS",
       "level": "LOCAL_FIXTURE_WITH_REGISTRY_TEST_DOUBLE"
     }

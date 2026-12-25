@@ -4,7 +4,7 @@ import {readFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import {execFileSync} from 'node:child_process';
 import {writeArtifact} from '../scripts/atomic-artifact.mjs';
-import {openWorkspaceControls,endWorkspace} from './workspace-controls-helper.mjs';
+import {openWorkspaceControls,openConnectionSettings,endWorkspace} from './workspace-controls-helper.mjs';
 import {checkWorkspaceUI} from './workspace-ui-checks.mjs';
 import {checkPwaExperience} from './pwa-experience-checks.mjs';
 import {checkPrivacyLifecycle} from './privacy-lifecycle-checks.mjs';
@@ -96,7 +96,7 @@ const makeContext=async()=>{
     });page.on('websocket',()=>totals.webSockets++);
   });return context;
 };
-const prepare=async(page)=>{await page.goto(origin);await waitState(page,'READY');if(await page.getByRole('button',{name:'Prepare connection',exact:true}).isVisible())await page.getByRole('button',{name:'Prepare connection',exact:true}).click();await page.getByLabel('I agree to control or view this shared desktop.').check();};
+const prepare=async(page)=>{await page.goto(origin);await waitState(page,'READY');await page.getByLabel('I agree to control or view this shared desktop.').check();};
 const open=page=>page.getByRole('button',{name:'Open desktop',exact:true}).click();
 const cleanup=async()=>{if(closed)return;closed=true;if(fixture?.pendingSession)fixture.pendingSession.reply(200,{activeDesktop:false});if(fixture?.pendingIntent)fixture.pendingIntent.reply();if(fixture?.pendingDelete)fixture.pendingDelete.reply();if(browser)await browser.close().catch(()=>{});server.closeAllConnections();await new Promise(resolve=>server.close(resolve));};
 const deadline=setTimeout(()=>{console.error(JSON.stringify({status:'FAIL',scope,reason:'CONNECT_BROWSER_DEADLINE',results,totals}));void cleanup().finally(()=>process.exit(1));},120000);
@@ -170,7 +170,8 @@ try{
     const context=await makeContext(),page=await context.newPage();await prepare(page);
     failedStep='QUALITY_INITIAL';await page.locator('#displayQuality').selectOption('low');await open(page);await waitState(page,'CONNECTED');
     check(fixture.qualities.length===1&&fixture.qualities[0]==='low','QUALITY_INITIAL_REQUEST_MISSING');
-    failedStep='QUALITY_PANEL';await openWorkspaceControls(page);await page.getByText('Current mode: Reduced colors (16-bit)').waitFor();
+    failedStep='QUALITY_PANEL';await openWorkspaceControls(page);
+    check(!await page.locator('#workspaceAdvanced').evaluate(node=>node.open),'PHONE_CONNECTION_SETTINGS_NOT_COLLAPSED');await openConnectionSettings(page);await page.getByText('Current mode: Reduced colors (16-bit)').waitFor();
     check(await page.locator('#applyDisplayQuality').isDisabled(),'QUALITY_APPLY_SAME_MODE_ENABLED');
     await page.locator('.network-details summary').click();
     check((await page.locator('#transportMetrics').innerText()).includes('Received'),'METRICS_MISSING_WHILE_CONNECTED');
@@ -235,7 +236,7 @@ try{
     pass('Low/balanced/clear requests require explicit scoped reconnect; live payload/HTTP metrics localize and clear without stale probe writes',{profiles:['low','clear','balanced'],noSelectionSideEffect:true,scopedReconnects:2,metricsStayInMemory:true,syntheticMetrics:true,realInputLatency:false});await context.close();
   }
   fixture=fresh();{
-    const context=await makeContext(),page=await context.newPage();await prepare(page);await open(page);await waitState(page,'CONNECTED');await openWorkspaceControls(page);
+    const context=await makeContext(),page=await context.newPage();await prepare(page);await open(page);await waitState(page,'CONNECTED');await openConnectionSettings(page);
     await page.evaluate(()=>{document.getElementById('closeWorkspacePanel').click();document.getElementById('moreBtn').click();});
     await page.evaluate(()=>new Promise(resolve=>setTimeout(resolve,50)));
     check(await page.locator('#workspaceMenu').isVisible()&&await page.locator('#moreBtn').getAttribute('aria-expanded')==='true','METRICS_STALE_CLOSE_ENDED_REOPENED_PANEL');
@@ -244,6 +245,7 @@ try{
     await waitState(page,'REAUTH_REQUIRED');await wait(()=>fixture.deletes.length===1,'METRICS_AUTH_CLEANUP_MISSING');
     check(!await page.locator('#workspace').isVisible()&&await page.locator('#surface canvas').count()===0&&fixture.deletes[0].intentId===old,'METRICS_AUTH_FAILURE_LEFT_DESKTOP');
     check(await page.locator('#transportMetrics').innerText()===''&&await page.locator('#networkLatency').innerText()==='','METRICS_AUTH_FAILURE_LEFT_COUNTERS');
+    check((await page.locator('#notice').innerText()).startsWith('Your access has ended'),'METRICS_AUTH_FAILURE_REASON_MISSING');
     pass('Queued close events preserve reopened controls and explicit probe authorization failure immediately clears only the owned desktop',{syntheticRapidReopen:true,authDenial:401,scopedCleanup:true});await context.close();
   }
   fixture=fresh();{

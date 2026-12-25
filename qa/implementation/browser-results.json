@@ -1,7 +1,7 @@
 {
   "status": "PASS",
   "version": "153.0.8010.12",
-  "build": "41c701fc31924172",
+  "build": "a54be621bd0bc2da",
   "fixture": true,
   "realMac": false,
   "results": [
@@ -45,11 +45,11 @@
       "status": "PASS",
       "level": "LOCAL_UI_ROUTE_FIXTURE",
       "measurements": {
-        "height": 659,
+        "height": 834,
         "viewport": 659,
-        "connectBottom": 473.875,
-        "consentBottom": 406.875,
-        "cardBottom": 260.875,
+        "connectBottom": 647,
+        "consentBottom": 575,
+        "cardBottom": 248.59375,
         "collapsed": true
       }
     },
@@ -112,7 +112,7 @@
           }
         ],
         "clientWidth": 393,
-        "scrollWidth": 393,
+        "scrollWidth": 416,
         "overflowX": "auto"
       }
     },

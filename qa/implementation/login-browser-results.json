@@ -1,7 +1,7 @@
 {
   "status": "PASS",
   "scope": "LOCAL_HTTPS_LOGIN_BROWSER_FIXTURE",
-  "browser": "154.0.8037.93",
+  "browser": "153.0.8010.12",
   "signedFixtureIdentity": true,
   "realAccess": false,
   "realMac": false,

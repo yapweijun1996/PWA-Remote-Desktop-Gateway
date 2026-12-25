@@ -15,7 +15,7 @@ page.on('pageerror',e=>errors.push(e.message));
 const pass=(name,level='LOCAL_PROTOCOL_FIXTURE')=>results.push({test:name,status:'PASS',level});
 const check=(condition,name)=>{if(!condition)throw new Error(name);};
 async function waitState(p,value){try{await p.waitForFunction(value=>document.getElementById('status')?.textContent===value,value);}catch(e){console.error('WAITSTATE',value,'got',await p.evaluate(()=>document.getElementById('status')?.textContent+' | '+document.getElementById('notice')?.textContent));throw e;}}
-async function connect(p){if(await p.getByRole('button',{name:'Prepare connection',exact:true}).isVisible())await p.getByRole('button',{name:'Prepare connection',exact:true}).click();await p.getByLabel('I agree to control or view this shared desktop.').check();await p.getByRole('button',{name:'Open desktop',exact:true}).click();await waitState(p,'CONNECTED');}
+async function connect(p){await p.getByLabel('I agree to control or view this shared desktop.').check();await p.getByRole('button',{name:'Open desktop',exact:true}).click();await waitState(p,'CONNECTED');}
 async function checkBlockedDesktopUI(){
   // Only UI response fixtures change; bootstrap still uses the signed loopback gateway.
   const blockedContext=await browser.newContext({ignoreHTTPSErrors:true,serviceWorkers:'block'});
@@ -47,12 +47,13 @@ async function checkBlockedDesktopUI(){
       await route.fulfill({status:503,json:{code:'DESKTOP_BLOCKED_BY_POLICY'}});
     });
     await blockedPage.goto(url);await waitState(blockedPage,'BLOCKED');
-    check(await blockedPage.locator('.device-status li',{hasText:'Desktop'}).filter({hasText:'Blocked'}).isVisible(),'Visible BLOCKED device state');
+    const row=blockedPage.locator('#deviceList .device',{has:blockedPage.locator('.device-choice')}),choice=row.locator('.device-choice');
+    check(await row.locator('.device-status strong').innerText()==='Blocked','Visible BLOCKED device state');
     check(await blockedPage.getByText('Cloudflare Access login and gateway status are available. Remote viewing, input and clipboard are disabled.',{exact:true}).isVisible(),'Truthful BLOCKED capability explanation');
-    const prepare=blockedPage.getByRole('button',{name:'Prepare connection',exact:true});
-    check(await prepare.isVisible()&&await prepare.isDisabled(),'BLOCKED Prepare connection disabled');
-    // A DOM-dispatched action must also preserve the disabled-device boundary.
-    await prepare.evaluate(button=>button.dispatchEvent(new MouseEvent('click',{bubbles:true})));
+    check(await choice.isDisabled(),'BLOCKED device cannot be chosen');
+    // A forced DOM choice must also preserve the disabled-device boundary.
+    await choice.evaluate(input=>{input.disabled=false;input.click();input.dispatchEvent(new Event('change',{bubbles:true}));});
+    check(!await choice.isChecked()&&await blockedPage.locator('#deviceList .device.selected').count()===0,'BLOCKED device stays unchosen after a forced choice');
     await blockedPage.evaluate(()=>{
       document.getElementById('consent').checked=true;
       document.getElementById('clipboardConsent').checked=true;
@@ -280,7 +281,7 @@ async function checkOwnerSetupUI(){
     });
     await uiPage.goto(url);await waitState(uiPage,'CREDENTIAL_REQUIRED');await uiPage.waitForLoadState('networkidle');
     const password=uiPage.getByLabel('Screen Sharing VNC password',{exact:true});
-    check(await password.isVisible()&&await uiPage.getByRole('button',{name:'Prepare connection',exact:true}).isDisabled(),'Missing credential shows password form and disables preparation');
+    check(await password.isVisible()&&await uiPage.locator('.device-choice').isDisabled()&&await uiPage.locator('.device-status strong').innerText()==='Password needed','Missing credential shows password form and keeps the device unavailable');
     check(await password.getAttribute('autocomplete')==='off'&&await uiPage.locator('#credentialForm').getAttribute('autocomplete')==='off','Password form disables autofill persistence');
     await password.fill(fixturePassword);await uiPage.evaluate(()=>window.dispatchEvent(new Event('blur')));
     check(await password.inputValue()==='','Window blur clears unsaved password');
@@ -309,15 +310,17 @@ async function checkOwnerSetupUI(){
     releaseCredentialResponse();await waitState(uiPage,'READY');
     if(!await uiPage.locator('#connectionSettings').evaluate(node=>node.open))await uiPage.locator('#connectionSettings > summary').click();
     check(!await uiPage.locator('#credentialSetup').isVisible()&&await uiPage.locator('#prepare').isVisible(),'Configured OWNER_SETUP directly displays connection settings');
-    check(!await uiPage.locator('#profile').isDisabled(),'Configured desktop preparation enabled');
+    check(await uiPage.locator('.device-choice').isChecked()&&!await uiPage.locator('#profile').isDisabled(),'Configured desktop is chosen and its settings are enabled');
     check(await uiPage.locator('#mode option').evaluateAll(options=>options.map(option=>option.value).join(','))==='control,view','Control and view options available together');
-    check(await uiPage.getByLabel('Enable explicit plain text clipboard for this connection (up to 16 KiB).').isVisible()&&!await uiPage.getByLabel('I agree to control or view this shared desktop.').isChecked(),'Clipboard available while shared-desktop consent remains explicit');
+    check(await uiPage.getByLabel('Share plain-text clipboard (up to 16 KiB).').isVisible()&&!await uiPage.getByLabel('I agree to control or view this shared desktop.').isChecked(),'Clipboard available while shared-desktop consent remains explicit');
     check((await uiPage.locator('#profileHelp').textContent()).includes('Standard profile — shortcuts awaiting your test.'),'Unverified standard keyboard profile remains truthful');
     check(!await uiPage.locator('#workspace').isVisible()&&await uiPage.locator('#surface canvas').count()===0,'Saving a password does not auto-connect');
     await uiPage.locator('.device-menu > summary').click();
     await uiPage.getByRole('button',{name:'Change desktop password',exact:true}).click();
     check(await password.isVisible()&&await password.inputValue()==='','Change-password form starts empty');
+    check(await uiPage.locator('#credentialDevice').innerText()===await uiPage.locator('.device h3').innerText(),'Password form names the computer it belongs to');
     await uiPage.getByRole('button',{name:'Cancel',exact:true}).click();
+    check(!await password.isVisible()&&!await uiPage.locator('.device-menu').evaluate(node=>node.open),'Cancel closes the password form and its menu');
     pass('OWNER_SETUP credential success opens control, view and explicit clipboard settings without auto-connecting','LOCAL_UI_ROUTE_FIXTURE');
     const bootstrapBeforeExpiry=bootstrapRequests;
     expireSessionOnce=true;freshBootstrapIssued=true;intentionalResponseError=true;
@@ -327,6 +330,7 @@ async function checkOwnerSetupUI(){
     });
     await waitState(uiPage,'REAUTH_REQUIRED');await uiPage.waitForLoadState('networkidle');intentionalResponseError=false;
     check(!expireSessionOnce&&desktopCleanupCalls===0&&await uiPage.locator('#reauth').isVisible(),'Expiry without a tab-owned intent stops locally without ending another tab and offers retry');
+    check((await uiPage.locator('#notice').innerText()).startsWith('Your access has ended'),'Expiry is explained in words, not with a status code');
     await uiPage.locator('#reauth').click();await waitState(uiPage,'READY');await uiPage.waitForLoadState('networkidle');
     check(bootstrapRequests===bootstrapBeforeExpiry+1&&loginNavigations===0&&uiPage.url()===new URL('/',url).href,'Still-trusted UI uses a fresh application bootstrap without returning to login');
     check(await uiPage.locator('#prepare').isVisible()&&!await uiPage.locator('#profile').isDisabled(),'Fresh application session restores owner desktop preparation');
@@ -378,7 +382,7 @@ try{
   await new Promise(resolve=>setTimeout(resolve,61000));
   await checkMobileWorkspace();
   await page.goto(url);await waitState(page,'READY');await page.waitForFunction(()=>navigator.serviceWorker.controller);
-  check(await page.locator('.device-status li',{hasText:'Gateway'}).filter({hasText:'Reachable'}).isVisible()&&await page.locator('.device-status li',{hasText:'Desktop'}).filter({hasText:'Not tested'}).isVisible(),'Truthful readiness: gateway reachable, desktop not tested');
+  check(await page.locator('.device.selected .device-status strong').innerText()==='Not tested'&&(await page.locator('#connectFacts').innerText()).startsWith('Gateway reachable — desktop not tested'),'Truthful readiness: gateway reachable, desktop not tested');
   check(!await page.locator('#updateBanner').isVisible(),'Initial install must not produce update prompt');pass('Signed bootstrap, truthful readiness and clean first worker activation');
   await page.screenshot({path:'output/playwright/production-fixture-desktop.png',fullPage:true});
   await connect(page);for(const viewport of [{width:390,height:850},{width:850,height:390},{width:862,height:844},{width:1440,height:1000}]){await page.setViewportSize(viewport);check(await page.evaluate(()=>document.documentElement.scrollHeight<=innerHeight+1),'Workspace fits viewport');check(await page.locator('#moreBtn').isVisible(),'Visible controls entry');}pass('Workspace fits mobile portrait/landscape and desktop without page overflow');await page.locator('.capture').focus();await page.keyboard.down('Control');
@@ -418,7 +422,9 @@ try{
   await second.evaluate(()=>{document.documentElement.style.fontSize='200%';});check(!(await second.evaluate(()=>document.documentElement.scrollWidth>innerWidth)),'200% text zoom overflow');pass('Dark theme, reduced motion and 200% text zoom');
   const cacheKeys=await second.evaluate(async()=>{const paths=[];for(const name of await caches.keys())for(const req of await(await caches.open(name)).keys())paths.push(new URL(req.url).pathname);return paths;});
   check(cacheKeys.length>0&&cacheKeys.every(p=>p==='/offline.html'||p.startsWith('/assets/')),'No private cache entry');pass('Cache Storage contains only explicit generic static assets');
-  intentionalOffline=true;await context.setOffline(true);await second.reload();check(await second.getByRole('heading',{name:'You are offline.'}).isVisible(),'Generic offline page');
+  intentionalOffline=true;await context.setOffline(true);await second.reload();
+  const offlineHeading=second.getByRole('heading',{name:'You are offline.'});await offlineHeading.waitFor({state:'visible',timeout:5000}).catch(()=>{});
+  check(await offlineHeading.isVisible(),'Generic offline page; the browser shows: '+await second.title());
   const offline=await second.locator('body').innerText();check(!offline.includes('Disposable protocol fixture'),'Offline device privacy');pass('Offline navigation exposes no device, identity or desktop');
   await context.setOffline(false);
   check(errors.length===0,'Browser JavaScript errors: '+errors.join(';'));check(unexpectedConsoleErrors===0,'Unexpected browser console errors');

@@ -19,7 +19,7 @@ The frontend also recognizes the gateway's exact bounded TARGET_UNAVAILABLE clos
 
 ## Connection health panel (web release 1.2.1)
 
-The modal drawer is capped at 320 CSS pixels (304 pixels at a 320-pixel viewport). Header/End action remain fixed while the middle scrolls. FPS and network observations precede the picture-mode configuration; bandwidth details collapse independently.
+The modal drawer is capped at 320 CSS pixels; up to 680 pixels wide, or with a touch pointer, it is a full-width bottom sheet with Connection settings collapsed. Header/End action remain fixed while the middle scrolls. FPS and network observations precede the picture-mode configuration; bandwidth details collapse independently.
 
 The official Guacamole Display statistics window is explicitly enabled for 5 seconds. Client and gateway FPS, optional remote-desktop FPS and client frame-processing lag are nullable numeric observations. Values expire after 5 seconds without new statistics. VNC may not provide remote frame boundaries; missing values display an em dash, never an invented FPS. A static desktop may update slowly without a fault. See [official statistics definitions](https://guacamole.apache.org/doc/guacamole-common-js/Guacamole.Display.Statistics.html).
 
@@ -69,7 +69,7 @@ The build fingerprints all JS/CSS/icons, vendors Guacamole locally and derives w
 
 A new worker waits. Clicking Update first checks node sessions; the waiting worker must then acquire a server reservation atomically with intent/controller state. Pending intents, another active/suspended tab or uncertain cleanup defer activation. The 20-second reservation blocks new intents/upgrades. Only the accepting tab reloads; other tabs receive a visible prompt. Offline/failure cannot authorize activation, and timeouts remove the loader and permit retry. No forced-update API exists.
 
-Viewer safety controls remain visible. Smart hide-on-scroll and scroll-to-top are N/A for the short launcher and no-scroll viewer. The native canvas has accessibility limits; controls retain focus labels, 44 px targets, safe areas and page zoom. Real Safari/iOS install, notch/rotation and 200% browser zoom remain hardware/browser acceptance gates; Chromium viewport and text-zoom checks are narrower evidence.
+Viewer safety controls remain visible. Smart hide-on-scroll and scroll-to-top are N/A for the short launcher and no-scroll viewer. The native canvas has accessibility limits; controls retain focus labels, 44 px targets and safe areas. Page zoom stays available on computers and is locked on touch devices by owner decision (`docs/07_UI_UX.md`). Real Safari/iOS install, notch/rotation and 200% browser zoom remain hardware/browser acceptance gates; Chromium viewport and text-zoom checks are narrower evidence.
 
 ## Configuration and deployment
 

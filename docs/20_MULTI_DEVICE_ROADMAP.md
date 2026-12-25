@@ -299,6 +299,15 @@ Question raised: can the agent ship as a `.dmg` or `.exe` with an easy setup? An
 - **Windows `.exe`/`.msi`: not possible yet.** There is no Windows agent (M4); lock screen and UAC need a service-level design, and a code-signing certificate is a separate cost.
 - Owner decision: do this later. The work list and the decisions needed are in [task.md](../task.md).
 
+## Update 2026-12-25: launcher redesign (PWA 1.6.0)
+- The device list and the connection panel are separate columns (stacked on phones). A row is chosen with one click or key press; "Prepare connection" is gone. The rules are in [docs/07](07_UI_UX.md), "Launcher and preferences".
+- Changed default: a registered device that is Online is now offered before the gateway's own Mac, whose desktop is untested. The page never switches away from a listed choice, and the agreement is asked again for another device. The connect request is unchanged (`deviceId` + `backend: agent` for a registered device).
+- A device that cannot be opened keeps its reason in the list and cannot be chosen, also not by a forced DOM event; the gateway still decides.
+- The form for the Screen Sharing password names the Mac it belongs to, because that Mac need not be the chosen device.
+- Deployed to the second Mac the same day: image `sha256:f0aa72d34b3d…`, build `1.6.0 (075f18e46c7c46c7)`, only the gateway container replaced, about 1 s without an answer. Its labels name the source tree it was built from. Rollback is the previous image `sha256:87f54ccc764f…` (1.5.0) with the saved environment file; the database format is unchanged. Checked afterwards: every served file equals the reviewed build, protected routes refuse missing, forged and header-only identities, the public address still leads to Access, and the paired agent came back Online. A real desktop session from the new page was not opened.
+- Replaced later that day by image `sha256:6072de431909…`, built from commit `6a4f07f`: the same web build, and a gateway that sends the slow-viewer receipt. Only the gateway container was replaced, 0.7 s without an answer; the same checks passed, and the agent reconnected without being restarted or reinstalled. Rollback is `sha256:f0aa72d34b3d…` with its saved environment file. Not tried with a really slow viewer.
+- Update path, rehearsed in Chromium against a local server: a browser that has 1.5.0 installed shows 1.6.0 after one reload, because pages come from the network first. "Update to 1.6.0" then appears once, to replace the offline worker.
+
 ## Update 2026-12-25: load numbers on the device cards (source only, not deployed)
 - The dial-out agent reports CPU, GPU, memory and storage every 10 s over its existing verified connection; the launcher shows them on each registered device. No new route, port, hostname or Access rule. Contract: `docs/08`; definitions: `agent/macos/README.md`.
 - Mixed versions keep working: an old agent sends nothing (shown as Unknown), and a new agent sends nothing to a gateway that does not announce `metrics`.

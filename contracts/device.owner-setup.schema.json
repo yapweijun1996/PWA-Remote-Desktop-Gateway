@@ -41,7 +41,10 @@
           "maxLength": 80
         },
         "targetOS": {
-          "const": "macOS"
+          "enum": [
+            "macOS",
+            "Linux"
+          ]
         },
         "upstreamHost": {
           "enum": [

@@ -22,11 +22,11 @@ Check for updates uses worker registration discovery and a bounded wait. Checkin
 The generic offline shell has the same appearance/language controls and cached self-hosted assets, with no session, device list, desktop or clipboard. Dialog/request generation and session epoch guards discard late clipboard/diagnostic callbacks after closing, disconnecting or losing authorization; detached translation nodes are pruned when private lists clear.
 
 ## Install and mobile contract
-Manifest: stable application id/name, start URL/scope, standalone display, intentional opaque theme/background, icons including appropriate maskable artwork. Production requires HTTPS. Light/dark themes must use matching solid safe-area/system-chrome surfaces. `viewport-fit=cover`, safe-area inset CSS, mobile form font at least 16px and adequate touch targets. Do not disable browser zoom globally.
+Manifest: stable application id/name, start URL/scope, standalone display, intentional opaque theme/background, icons including appropriate maskable artwork. Production requires HTTPS. Light/dark themes must use matching solid safe-area/system-chrome surfaces. `viewport-fit=cover`, safe-area inset CSS, mobile form font at least 16px and adequate touch targets. Phones and tablets stay at scale 1 by owner decision (`docs/07_UI_UX.md`); do not disable zoom on computers.
 
 The viewer keeps its small controls entry visible; the owner-requested modal drawer replaces the persistent safety bar in release 1.1.1. Smart hide-on-scroll is N/A on this no-scroll screen. Apply it only to meaningful scrolling lists. Scroll-to-top is N/A for the initial short device list. Document these exceptions rather than blindly implementing decorative scrolling behaviors.
 
 ## Required lifecycle acceptance
-STARTING, AUTH_REQUIRED, READY, CONNECTING, CONNECTED, INPUT_PAUSED, OFFLINE, REAUTH_REQUIRED, UPDATE_AVAILABLE, UPDATING, RELOADING and ERROR must each have visible, nonmisleading UI. A PWA window does not remove all browser or OS keyboard reservations. [S18,S19]
+STARTING, AUTH_REQUIRED, READY, CONNECTING, CONNECTED, INPUT_PAUSED, OFFLINE, REAUTH_REQUIRED, UNKNOWN (the gateway did not answer the latest check), UPDATE_AVAILABLE, UPDATING, RELOADING and ERROR must each have visible, nonmisleading UI. A PWA window does not remove all browser or OS keyboard reservations. [S18,S19]
 
-Verify current Chrome desktop install, Safari Add to Dock/standalone behavior as supported on the actual platform, iOS Safari installed mode, safe areas, rotation, reduced motion, 200% browser zoom and permission denial. Do not report a headless desktop test as a real iOS pass.
+Verify current Chrome desktop install, Safari Add to Dock/standalone behavior as supported on the actual platform, iOS Safari installed mode, safe areas, rotation, reduced motion, 200% browser zoom on computers and permission denial. Do not report a headless desktop test as a real iOS pass.

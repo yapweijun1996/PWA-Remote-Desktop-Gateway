@@ -42,8 +42,8 @@ await page.route('**/api/connect-intents',route=>{intentBodies.push(route.reques
 async function open(){
   await page.goto(url);await waitState('READY');
 }
+async function openSettings(){if(!await page.locator('#connectionSettings').evaluate(node=>node.open))await page.locator('#connectionSettings > summary').click();}
 async function startSession({clipboard=false,mode='control'}={}){
-  if(await page.getByRole('button',{name:'Prepare connection',exact:true}).isVisible())await page.getByRole('button',{name:'Prepare connection',exact:true}).click();
   await page.getByLabel('I agree to control or view this shared desktop.').check();
   await page.locator('#mode').selectOption(mode);
   await page.locator('#clipboardConsent').setChecked(clipboard);
@@ -62,10 +62,11 @@ async function endSession(){await endWorkspace(page);await waitState('READY');}
 try {
   await open();
   // ---- engine choice -----------------------------------------------------------------------------------------------
+  check(!await page.locator('#connectionSettings').evaluate(node=>node.open)&&(await page.locator('#advancedSummary').innerText()).includes('Host agent'),'Advanced settings start collapsed and name the engine that will be used');await openSettings();
   check(await page.locator('#backendField').isVisible(),'Engine selector is offered when the server enables the agent and WebCodecs exists');
   check(await page.locator('#backend').inputValue()==='agent','The agent is the default when offered');
   check((await page.locator('#displayQuality option[value=low]').innerText()).includes('1.5 Mbit/s'),'Picture mode is described as a bitrate for the agent');
-  check(await page.locator('#backendHelp').isHidden(),'Engine help stays out of the way until asked');if(!await page.locator('#connectionSettings').evaluate(node=>node.open))await page.locator('#connectionSettings > summary').click();await page.locator('.help-icon[aria-controls=backendHelp]').click();check(await page.locator('#backendHelp').isVisible(),'Engine help opens from its help icon');
+  check(await page.locator('#backendHelp').isHidden(),'Engine help stays out of the way until asked');await page.locator('.help-icon[aria-controls=backendHelp]').click();check(await page.locator('#backendHelp').isVisible(),'Engine help opens from its help icon');
   await page.locator('#backend').selectOption('vnc');
   check((await page.locator('#displayQuality option[value=low]').innerText()).includes('16-bit'),'Picture mode is described as VNC colors for Screen Sharing');
   await page.locator('#backend').selectOption('agent');
@@ -187,7 +188,7 @@ try {
   pass('A fixed agent error code becomes fixed explanatory text that points to the Screen Sharing fallback');
 
   // ---- VNC stays byte-identical ---------------------------------------------------------------------------------------
-  await page.goto(url);await waitState('READY');await page.locator('#backend').selectOption('vnc');
+  await page.goto(url);await waitState('READY');await openSettings();await page.locator('#backend').selectOption('vnc');
   await startSession();await waitState('CONNECTED');
   check(!('backend' in intentBodies.at(-1)),'A VNC request does not mention a backend');
   check((await page.locator('#commandKeyField').evaluate(node=>node.hidden))===false,'The Command key trial is shown for VNC only');
@@ -197,7 +198,7 @@ try {
   // ---- Windows · Left Alt → Command: Left Alt+V sends the local clipboard first, then pastes ----------------------------
   // Guacamole.Keyboard reads navigator.platform: on a Mac it reports Alt as AltGr, so a Windows browser is emulated for this check.
   await page.addInitScript(()=>{Object.defineProperty(Navigator.prototype,'platform',{get:()=>'Win32'});});
-  await page.goto(url);await waitState('READY');await page.locator('#backend').selectOption('agent');
+  await page.goto(url);await waitState('READY');await openSettings();await page.locator('#backend').selectOption('agent');
   await page.locator('#profile').selectOption('windows-alt-command');
   await startSession({clipboard:true});await waitState('CONNECTED');
   await page.locator('#surface canvas').click({position:{x:100,y:100}});

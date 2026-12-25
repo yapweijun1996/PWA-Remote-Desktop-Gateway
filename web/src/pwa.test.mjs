@@ -9,7 +9,7 @@ const target={version:'1.1.1',build:'1234567890abcdef'};
 function environment(t,{controlled=true,waiting=true,active=0,result='UPDATE_DEFERRED'}={}){
   const descriptors=new Map(['navigator','location','BroadcastChannel'].map(key=>[key,Object.getOwnPropertyDescriptor(globalThis,key)]));
   const serviceWorker=new EventTarget(),registration=new EventTarget(),calls=[],states=[],available=[],versions=[];
-  let cleanup=0,reloads=0,checks=0;
+  let cleanup=0,reloads=0,checks=0,published=()=>{};
   const worker={postMessage(message,ports){
     calls.push(message.type);
     if(message.type==='GET_VERSION')ports[0].postMessage({...target,ignored:'not part of public metadata'});
@@ -29,7 +29,9 @@ function environment(t,{controlled=true,waiting=true,active=0,result='UPDATE_DEF
   t.after(()=>{for(const [key,descriptor]of descriptors)descriptor?Object.defineProperty(globalThis,key,descriptor):delete globalThis[key];});
   const api={csrf:'fixture-csrf',request:async path=>{calls.push(path);return {nodeActiveDesktops:active};}};
   return {serviceWorker,registration,worker,calls,states,available,versions,api,
-    options:{api,onState:value=>states.push(value),onAvailable:value=>available.push(value),onVersion:value=>versions.push(value),beforeUpdate:async()=>{cleanup++;}},
+    options:{api,onState:value=>states.push(value),onAvailable:value=>available.push(value),onVersion:value=>{versions.push(value);published();},beforeUpdate:async()=>{cleanup++;}},
+    // The worker's version arrives as a message, which a loaded machine delivers late: wait for it, not for a fixed time.
+    nextVersion:()=>new Promise(resolve=>{published=resolve;}),
     get cleanup(){return cleanup;},get reloads(){return reloads;},get checks(){return checks;}};
 }
 
@@ -86,8 +88,9 @@ test('Only the accepting tab reloads after explicit worker activation',async t=>
 
 test('Another tab activating the controller prompts a deliberate reserved refresh',async t=>{
   const env=environment(t,{waiting:false});const update=await setupUpdates(env.options);
+  const discovered=env.nextVersion();
   env.serviceWorker.controller=env.worker;env.serviceWorker.dispatchEvent(new Event('controllerchange'));
-  await new Promise(resolve=>setTimeout(resolve,10));assert.equal(env.reloads,0);assert.equal(env.available.length,1);
+  await discovered;assert.equal(env.reloads,0);assert.equal(env.available.length,1);
   await update();assert.equal(env.reloads,1);assert.ok(env.calls.includes('/api/update-boundary'));
 });
 
@@ -127,9 +130,9 @@ test('Concurrent worker discovery does not replace update progress or enable a d
   const env=environment(t);const update=await setupUpdates(env.options);
   let releaseStatus;env.api.request=()=>new Promise(resolve=>{releaseStatus=resolve;});
   const updating=update();
-  const installing=new EventTarget();installing.state='installed';env.registration.installing=installing;
+  const installing=new EventTarget(),discovered=env.nextVersion();installing.state='installed';env.registration.installing=installing;
   env.registration.dispatchEvent(new Event('updatefound'));installing.dispatchEvent(new Event('statechange'));
-  await new Promise(resolve=>setTimeout(resolve,10));
+  await discovered;
   assert.equal(env.available.length,1);await update();releaseStatus({nodeActiveDesktops:0});await updating;
   assert.equal(env.calls.filter(value=>value==='ACCEPT_UPDATE').length,1);
   assert.deepEqual(env.states,['UPDATING','UPDATE_DEFERRED']);
