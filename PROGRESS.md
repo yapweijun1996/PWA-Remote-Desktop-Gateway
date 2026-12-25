@@ -9,8 +9,17 @@ On `main`, with the CI run of each push passed (the first run of `9e8e6da` faile
 - `d6be127`: the Maven download retries temporary errors. Tested against a local server that answers 429, 503 and 404, and once against Maven Central.
 - `c4f63d3`: two update tests in `web/src/pwa.test.mjs` wait for the worker's version instead of 10 ms. One had failed on a busy machine; the other passed there even with its guard removed.
 
+Load numbers and release `48cd1c9` (1.6.1):
+
+- The Ubuntu guest shows its own load since the same day (`e2aa0db`). The second Mac waits for a new agent (`task.md`).
+- Owner rule: a site shows the load only of computers whose desktop it can open. Each gateway keeps to its own computers; nothing is registered elsewhere just to show numbers.
+- Checked for `48cd1c9`: web 293 passed; gateway 226 run, 0 failed, 1 skipped; browser suites main 26, agent 13, registry 15, connect and login passed. Registry and connect first timed out on a busy machine and passed when rerun alone. The new Mac agent passed its liveness test; its CPU reading was close to `top`. It was not run against the live gateway.
+
 Lessons:
 
+- Change `targetOS` in the device file together with the image, and roll both back together.
+- With Docker on a Mac, the gateway sees the hidden Linux guest, not the Mac. Only the agent can report the Mac's load.
+- Before building on a shared host, look again at the running containers and image tags: two sessions prepared the same release under the same tag.
 - A fixed short wait in a test can fail for no reason or check nothing. Wait for the event. To prove the fix, delay the message on purpose, then break the product code and see the test fail.
 - When a browser check fails, first look for the commit where it began to fail; an expectation can be older than the design.
 - Several sessions work on this repository at the same time. The launcher release and the wait in `pwa.test.mjs` were each fixed twice on this day. Fetch and compare `origin/main` and the open branches before starting, and again before pushing.

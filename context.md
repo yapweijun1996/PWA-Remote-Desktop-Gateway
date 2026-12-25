@@ -35,6 +35,7 @@ The slow-viewer receipt (2026-12-25) runs on the second Mac's gateway since the 
 - The Mac agent drops a link on which it hears nothing for 15 s after a ping. With a slow viewer the pong is late, so the gateway sends a receipt (`alive`) during a session; an agent with the deadline needs a gateway with the receipt. Reproduced and fixed on loopback only, with 2 to 4 MiB of buffering added to stand in for a tunnel; not measured through Cloudflare.
 - A viewer so slow that one browser write takes over 5 s is still disconnected by the gateway (seen on loopback at 500 kbit/s and below with a 4 Mbit/s stream); the Mac stays online.
 - Fixed in source on 2026-12-25, not deployed yet, checked on loopback with stand-in devices: two Macs in session could deadlock their gateway when one dialled in again while the other session ended; a gateway clock that was set back paused the receipts; a session cancelled while connecting left the Mac sending video.
+- The browser checks have fixed time limits (10 s to start the fixture in `scripts/test-browser.sh`, 8 s for some steps). On a busy machine they end as "Fixture failed to start" or "Timed out". That means not tested: rerun the suite alone.
 - A key repeat of a held Command+V is not intercepted (code reading, not tested).
 - Trusted-device store: a denied check rolls back the deletion of expired records, so turning the clock back could make one valid again.
 - `contracts/openapi.yaml` and `docs/04` do not describe the anonymous records or `deviceId` in `/api/history`; `docs/08` does.

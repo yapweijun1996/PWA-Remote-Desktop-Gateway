@@ -18,7 +18,13 @@ State of `main` at this point: M0–M2 of the multi-device mode are implemented,
 3. **Verify what is still open** (each NOT VERIFIED today): keyboard input effect, clipboard over the dial-out link, a real reboot with the autostart agent (login required), live clicks of Add device and Revoke in the browser, Safari and iOS, Cloudflare Free plan limits and terms.
 4. **M3 Linux agent, M4 Windows agent, M5 hardening** (signed installers, update channel, soak test) as in docs/20.
 
+5. **Load numbers on the second Mac** (added 2026-12-25). Its gateway and page are ready; only the agent is old. A new agent from `48cd1c9` is built on that Mac, not installed.
+   - Before installing: have a tested second way to see that Mac's screen. The new build loses Screen Recording and Accessibility, and so does going back to the old one; only the owner can grant them, with the Mac's password.
+   - Done when the card shows CPU, GPU, RAM and SSD, and a desktop session opens and accepts input.
+6. **Deploy the gateway fixes that are only in source** (session deadlock, clock, cancelled session; see `context.md`, "Known limits").
+
 ## Small cleanups
+- Some help texts in `web/src/i18n.mjs` still say "Mac" when the gateway's computer runs Linux, for example `credential.help`.
 - System Settings, Screen Recording still lists a stale "RDGAgent" row from the retired listener agent; remove it with the minus button.
 - Old environment backups in `~/rdg-mac-mini/`: `rdg.env.bak-m1-*`, `bak-m2-*`, `bak-retire-*`, `bak-review-*`, `bak-notoken-*`. Keep the newest until the installer work lands, then prune.
 - Unused: `.tools/agent/flags` and `.tools/agent/windows` (not part of the listener agent; check before deleting).
