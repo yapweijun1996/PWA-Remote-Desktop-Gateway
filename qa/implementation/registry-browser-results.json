@@ -18,6 +18,11 @@
       "level": "LOCAL_FIXTURE_WITH_REGISTRY_TEST_DOUBLE"
     },
     {
+      "test": "Load numbers: shown only for an Online device, Unknown when missing, updated in place, no overflow",
+      "status": "PASS",
+      "level": "LOCAL_FIXTURE_WITH_REGISTRY_TEST_DOUBLE"
+    },
+    {
       "test": "Connect: intent carries only the device id and backend; a revocation during the session is named as such",
       "status": "PASS",
       "level": "LOCAL_FIXTURE_WITH_REGISTRY_TEST_DOUBLE"

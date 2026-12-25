@@ -36,6 +36,10 @@ class RealAgentDialTest {
         try{for(JsonNode d:Config.JSON.readTree(call("GET","/api/registry/devices",null).body()))if(d.path("id").asText().equals(id))return d.path("status").asText();}catch(Exception ignored){}
         return "";
     }
+    JsonNode metrics(String id) {
+        try{for(JsonNode d:Config.JSON.readTree(call("GET","/api/registry/devices",null).body()))if(d.path("id").asText().equals(id))return d.path("metrics");}catch(Exception ignored){}
+        return com.fasterxml.jackson.databind.node.MissingNode.getInstance();
+    }
     @AfterEach void close() throws Exception {if(agent!=null)agent.destroyForcibly();
         if(Files.exists(dir.resolve("agent.log")))System.out.println("AGENT_LOG "+Files.readString(dir.resolve("agent.log")).replace("\n"," | "));if(runtime!=null)runtime.close();}
 
@@ -73,6 +77,10 @@ class RealAgentDialTest {
         // 2. Dial out: signed handshake brings the device ONLINE.
         agent=new ProcessBuilder(binary,"--dial","--device-file",identity.toString()).redirectErrorStream(true).redirectOutput(dir.resolve("agent.log").toFile()).start();
         until(15,()->status(id).equals("ONLINE"),"device ONLINE after dial-out");
+        // The real sampler: CPU, memory and disk must be readable on any Mac; GPU may be unknown (for example in a VM).
+        until(10,()->metrics(id).path("cpu").isInt(),"load numbers arrive");var load=metrics(id);System.out.println("REAL_AGENT_METRICS "+load);
+        assertTrue(load.path("memory").path("used").asLong()>0&&load.path("disk").path("used").asLong()>0,load.toString());
+        assertTrue(load.path("gpu").isNull()||load.path("gpu").isInt(),load.toString());
 
         // 3. A controller session over the same socket: the agent answers `ready` (permissions granted) or one fixed error code.
         var texts=new CopyOnWriteArrayList<String>();var binaries=new AtomicLong();var closed=new AtomicBoolean();
