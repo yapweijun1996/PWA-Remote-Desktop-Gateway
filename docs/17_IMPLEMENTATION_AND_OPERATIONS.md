@@ -19,7 +19,7 @@ The frontend also recognizes the gateway's exact bounded TARGET_UNAVAILABLE clos
 
 ## Connection health panel (web release 1.2.1)
 
-The modal drawer is capped at 320 CSS pixels (304 pixels at a 320-pixel viewport). Header/End action remain fixed while the middle scrolls. FPS and network observations precede the picture-mode configuration; bandwidth details collapse independently.
+The modal drawer is capped at 320 CSS pixels; up to 680 pixels wide, or with a touch pointer, it is a full-width bottom sheet with Connection settings collapsed. Header/End action remain fixed while the middle scrolls. FPS and network observations precede the picture-mode configuration; bandwidth details collapse independently.
 
 The official Guacamole Display statistics window is explicitly enabled for 5 seconds. Client and gateway FPS, optional remote-desktop FPS and client frame-processing lag are nullable numeric observations. Values expire after 5 seconds without new statistics. VNC may not provide remote frame boundaries; missing values display an em dash, never an invented FPS. A static desktop may update slowly without a fault. See [official statistics definitions](https://guacamole.apache.org/doc/guacamole-common-js/Guacamole.Display.Statistics.html).
 
