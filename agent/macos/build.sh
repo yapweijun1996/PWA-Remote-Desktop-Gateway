@@ -13,7 +13,7 @@ case "$bundle_id" in *[!A-Za-z0-9.-]*|"") echo "invalid bundle id" >&2; exit 2;;
 case "$app_name" in *[!A-Za-z0-9\ -]*|"") echo "invalid app name" >&2; exit 2;; esac
 rm -rf "$app"; mkdir -p "$app/Contents/MacOS"
 swiftc -O -swift-version 5 -target arm64-apple-macos13.0 \
-  -framework ScreenCaptureKit -framework VideoToolbox -framework CoreMedia -framework Network -framework AppKit -framework Carbon \
+  -framework ScreenCaptureKit -framework VideoToolbox -framework CoreMedia -framework Network -framework AppKit -framework Carbon -framework IOKit \
   "$here"/Sources/*.swift -o "$app/Contents/MacOS/rdg-agent"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

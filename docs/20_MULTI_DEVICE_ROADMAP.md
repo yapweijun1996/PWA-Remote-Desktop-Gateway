@@ -298,3 +298,9 @@ Question raised: can the agent ship as a `.dmg` or `.exe` with an easy setup? An
 - **macOS `.dmg`: feasible, medium effort.** A small first-run window can take the gateway address and pairing code (no terminal), register the login autostart and guide the permissions. Screen Recording and Accessibility cannot be granted by an installer: the person at the Mac must switch them on and enter their password. An unsigned app is blocked by Gatekeeper on first open (right-click, Open); signing and notarization need an Apple Developer account (D5). A stable signature would also stop every update from invalidating the grants.
 - **Windows `.exe`/`.msi`: not possible yet.** There is no Windows agent (M4); lock screen and UAC need a service-level design, and a code-signing certificate is a separate cost.
 - Owner decision: do this later. The work list and the decisions needed are in [task.md](../task.md).
+
+## Update 2026-12-25: load numbers on the device cards (source only, not deployed)
+- The dial-out agent reports CPU, GPU, memory and storage every 10 s over its existing verified connection; the launcher shows them on each registered device. No new route, port, hostname or Access rule. Contract: `docs/08`; definitions: `agent/macos/README.md`.
+- Mixed versions keep working: an old agent sends nothing (shown as Unknown), and a new agent sends nothing to a gateway that does not announce `metrics`.
+- Verified locally: gateway tests; the real agent on a MacBook Air against a loopback gateway; the launcher in Chromium with a labelled registry test double.
+- NOT VERIFIED: the Mac minis, a deployed gateway, Safari and a real iPhone.

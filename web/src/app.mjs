@@ -3,14 +3,14 @@ import {DesktopAdapter} from './adapter.mjs';
 import {AgentAdapter} from './agent-adapter.mjs';
 import {setupUpdates} from './pwa.mjs';
 import {release} from './release.mjs';
-import {t,applyTranslations,onLocaleChange,formatDate,TRANSLATIONS} from './i18n.mjs';
+import {t,applyTranslations,onLocaleChange,getLocale,formatDate,TRANSLATIONS} from './i18n.mjs';
 import {setupPreferences,loadTouchMode,saveTouchMode} from './preferences.mjs';
 import {NetworkHealth,connectionAssessment} from './connection-health.mjs';
 import {setupSoftKeyboard} from './soft-keyboard.mjs';
 import {setupMobileControls} from './mobile-controls.mjs';
 import {ClipboardMirror} from './clipboard-mirror.mjs';
 import {LocalClipboardSync} from './clipboard-sync.mjs';
-import {registeredDevices,connectable,statusTone,sameDevices,pairingOffer,secondsLeft,countdown,displayCode,pairingCommand,cleanLabel,PAIRABLE_TARGETS,POLL_MS,PAIRING_POLL_MS} from './device-registry.mjs';
+import {registeredDevices,reportsLoad,localLoad,withNewLoad,unknownDevices,freshMetrics,metricRows,METRICS_HIGH,connectable,statusTone,sameDevices,pairingOffer,secondsLeft,countdown,displayCode,pairingCommand,cleanLabel,PAIRABLE_TARGETS,POLL_MS,PAIRING_POLL_MS} from './device-registry.mjs';
 
 const $=id=>document.getElementById(id),api=new GatewayAPI();
 let adapter=null,desktopIntentId=null,recoveryIntentId=null,device=null,diag=null,nodeId='',epoch=0,busy=false,update=null,updateSetup=false;
@@ -320,7 +320,7 @@ function renderDevices(devices){
     head.append(icon,names);article.append(head);
     const blocked=item.kind==='local'&&(item.desktopEnabled===false||item.status==='BLOCKED');
     const needsCredential=credentialSetupAllowed()&&diag.credentialConfigured!==true;
-    article.append(deviceStatus(item,{blocked,needsCredential}));
+    article.append(deviceStatus(item,{blocked,needsCredential}));if(reportsLoad(item))article.append(metricsPanel(item));
     if(item.kind==='local'){
       const engines=deviceEngines();if(engines)article.append(engines);
       const time=document.createElement('small');setMessage(time,'device.checked',()=>({date:formatDate(item.checkedAt)}));article.append(time);
@@ -358,22 +358,53 @@ function registeredCard(item){
   const li=document.createElement('li');li.dataset.tone=tone;
   const mark=document.createElement('span');mark.className='status-icon';mark.innerHTML=STATUS_ICONS[tone];   // constant SVG, no data
   const label=document.createElement('span');label.className='status-label';setMessage(label,'device.agent');
-  const value=document.createElement('strong');setMessage(value,STATUS_KEYS[item.status]);li.append(mark,label,value);list.append(li);article.append(list);
+  const value=document.createElement('strong');setMessage(value,STATUS_KEYS[item.status]);li.append(mark,label,value);list.append(li);article.append(list,metricsPanel(item));
   const usable=connectable(item)&&codecAvailable();
   if(!usable){const reason=document.createElement('p');setMessage(reason,!codecAvailable()?'registry.noCodec':item.status==='OFFLINE'?'registry.offlineReason':'registry.unknownReason');article.append(reason);}
   const button=document.createElement('button');button.type='button';button.className='primary';setMessage(button,'actions.prepare');button.disabled=!usable;
   button.onclick=()=>{if(usable)prepareDevice(item);};article.append(button);
   return article;
 }
+const METRIC_KEYS=Object.freeze({cpu:'metrics.cpu',gpu:'metrics.gpu',memory:'metrics.memory',disk:'metrics.disk'});
+/** Load of one device. The nodes are built once per card and then updated in place, so a poll never closes a menu or moves focus. */
+function metricsPanel(item){
+  const panel=document.createElement('div');panel.className='device-metrics';const list=document.createElement('dl');
+  for(const {id} of metricRows(null)){
+    const row=document.createElement('div');row.dataset.metric=id;
+    const name=document.createElement('dt');setMessage(name,METRIC_KEYS[id]);
+    const value=document.createElement('dd'),number=document.createElement('strong'),detail=document.createElement('small');value.append(number,detail);
+    const bar=document.createElement('span');bar.className='metric-bar';bar.setAttribute('aria-hidden','true');bar.append(document.createElement('span'));
+    row.append(name,value,bar);list.append(row);
+  }
+  const time=document.createElement('p');time.className='metrics-time';panel.append(list,time);updateMetrics(panel,item);return panel;
+}
+function updateMetrics(panel,item){
+  const metrics=freshMetrics(item.metrics);
+  for(const {id,percent,detail} of metricRows(metrics)){
+    const row=panel.querySelector(`[data-metric="${id}"]`),number=row.querySelector('strong');
+    row.dataset.level=percent===null?'unknown':percent>=METRICS_HIGH?'high':'normal';
+    if(percent===null)setMessage(number,metrics?'metrics.unavailable':'device.state.unknown');else{messages.delete(number);number.textContent=percent+'%';}
+    row.querySelector('small').textContent=detail;row.querySelector('.metric-bar > span').style.width=(percent??0)+'%';
+  }
+  const time=panel.querySelector('.metrics-time');
+  if(metrics)setMessage(time,'metrics.updated',()=>({time:new Intl.DateTimeFormat(getLocale(),{timeStyle:'medium'}).format(metrics.at)}));else setMessage(time,'metrics.none');
+}
+function updateAllMetrics(){for(const item of [...localDevices.filter(reportsLoad),...registered]){const panel=$('deviceList').querySelector(`[data-device-id="${item.id}"] .device-metrics`);if(panel)updateMetrics(panel,item);}}
+async function fetchLocal(){return localLoad(await api.request('/api/devices'));}
 async function fetchRegistered(){return registryEnabled()?registeredDevices(await api.request('/api/registry/devices')):[];}
-/** Status follows the gateway while the launcher is visible and idle. A failed check shows UNKNOWN, never a stale ONLINE. */
-async function pollRegistered(){
-  if(!registryEnabled()||busy||adapter||!api.csrf||document.hidden||registryPolling||$('revokeDeviceDialog').open)return;
-  const request=epoch;registryPolling=true;let next;
-  try{next=await fetchRegistered();}catch(error){if(request!==epoch||trustedLoginRequired(error))return;next=registered.map(item=>({...item,status:'UNKNOWN'}));}
-  finally{registryPolling=false;}
-  if(request!==epoch||busy||adapter||sameDevices(registered,next))return;
-  registered=next;renderDevices(localDevices);
+/** Status and load follow the gateway while the launcher is visible and idle. A failed check shows UNKNOWN, never a stale ONLINE. */
+async function pollDevices(){
+  updateAllMetrics();   // first, and even when no poll follows: numbers that became too old are taken off the page
+  const load=localDevices.some(reportsLoad);
+  if(!(registryEnabled()||load)||busy||adapter||!api.csrf||document.hidden||registryPolling||$('revokeDeviceDialog').open)return;
+  const request=epoch;registryPolling=true;let next,local;
+  try{[next,local]=await Promise.allSettled([fetchRegistered(),load?fetchLocal():null]);}finally{registryPolling=false;}
+  if(request!==epoch||[next,local].some(result=>result.status==='rejected'&&trustedLoginRequired(result.reason)))return;
+  if(busy||adapter)return;
+  if(load)localDevices=withNewLoad(localDevices,local.value);
+  next=next.value??unknownDevices(registered);
+  const same=sameDevices(registered,next);registered=next;
+  if(same)updateAllMetrics();else renderDevices(localDevices);
 }
 function clearPairing(){
   clearInterval(pairingTimer);pairingTimer=null;pairing=null;
@@ -431,10 +462,10 @@ async function refreshStatus(){
   if(busy||adapter||!api.csrf)return;
   const request=epoch,button=$('refreshDevices');button.disabled=true;button.dataset.busy='true';
   try{
-    const [devices,diagnostics]=await Promise.all([api.request('/api/devices'),api.request('/api/diagnostics')]);
+    const [devices,diagnostics]=await Promise.all([fetchLocal(),api.request('/api/diagnostics')]);
     if(request!==epoch)return;diag=diagnostics;
     // The registry is listed separately; when it cannot be read its devices show UNKNOWN instead of a stale state.
-    try{registered=await fetchRegistered();}catch{registered=registered.map(item=>({...item,status:'UNKNOWN'}));}
+    try{registered=await fetchRegistered();}catch{registered=unknownDevices(registered);}
     if(request!==epoch)return;renderDevices(devices);renderBackend();renderAdvancedSummary();
   }catch{if(request===epoch)setMessage('notice','notice.refreshFailed');}
   finally{button.disabled=false;delete button.dataset.busy;}
@@ -443,7 +474,7 @@ async function initialize(){
   const request=++epoch;busy=true;clearPrivate();state(navigator.onLine?'AUTH_CHECK':'OFFLINE');$('reauth').hidden=true;
   try {
     const session=await api.bootstrap();if(request!==epoch)return;nodeId=session.nodeId;
-    const [devices,diagnostics]=await Promise.all([api.request('/api/devices'),api.request('/api/diagnostics')]);
+    const [devices,diagnostics]=await Promise.all([fetchLocal(),api.request('/api/diagnostics')]);
     if(request!==epoch)return;diag=diagnostics;trustedDevicesEnabled=diag.trustedDevicesEnabled===true;loadProfile();loadBackend();renderBackend();renderCredentialSetup();$('trustedDevicesBtn').hidden=!trustedDevicesEnabled;$('workspaceTrustedDevices').hidden=!trustedDevicesEnabled;
     try{registered=await fetchRegistered();}catch{registered=[];}
     if(request!==epoch)return;
@@ -645,9 +676,9 @@ function checkSession(){
     void end('REAUTH_REQUIRED');clearPrivate();$('reauth').hidden=false;
   }).finally(()=>{if(sessionCheck===check)sessionCheck=null;});
 }
-document.addEventListener('visibilitychange',()=>{if(document.hidden){clearCredentialInput();cancelNetworkProbe();}if(!document.hidden&&api.csrf)checkSession();});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){clearCredentialInput();cancelNetworkProbe();}if(!document.hidden&&api.csrf)checkSession();if(!document.hidden)void pollDevices();});
 setInterval(()=>{if(adapter&&api.csrf)checkSession();},10000);
-setInterval(()=>{void pollRegistered();},POLL_MS);
+setInterval(()=>{void pollDevices();},POLL_MS);
 onLocaleChange(()=>{
   applyTranslations();
   for(const [node,{key,params}] of messages){if(node.isConnected)node.textContent=t(key,typeof params==='function'?params():params);else messages.delete(node);}
