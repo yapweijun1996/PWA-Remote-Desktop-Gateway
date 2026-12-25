@@ -4,7 +4,8 @@ Applies to multi-device mode (`RDG_DEVICE_REGISTRY_ENABLED=true`, see [docs/20](
 
 ## Requirements
 - Apple silicon Mac (the build targets `arm64`), macOS 13 or newer, Xcode command line tools (`xcode-select --install`).
-- The Mac can reach `https://remote-mini.yapweijun1996.com`. No Cloudflare client, VPN or open port is needed: the agent connects out.
+- The Mac can reach the gateway that should list it. Below, `https://GATEWAY` stands for its address, the one you sign in to. No Cloudflare client, VPN or open port is needed: the agent connects out. (This page used to name the address of the first Mac mini, which is retired.)
+- If that gateway already has a registered Mac, its build must contain `2d6f5e6` (on `main` since 2026-12-25). An older gateway can hang when one Mac reconnects while the other Mac's session ends, and then answers nobody until it is restarted.
 - Someone at that Mac, because macOS asks for the user's password when Screen Recording and Accessibility are switched on.
 
 ## Steps
@@ -14,9 +15,9 @@ Applies to multi-device mode (`RDG_DEVICE_REGISTRY_ENABLED=true`, see [docs/20](
    ```sh
    RDG_AGENT_BUNDLE_ID=com.rdg.local.agent.dial RDG_AGENT_APP_NAME="RDG Agent Dial" RDG_AGENT_APP_DIR=RDGAgentDial.app sh agent/macos/build.sh "$HOME/Applications/RDG"
    ```
-4. **Pair:** run the command below and type the code at the prompt (the code is never put on a command line). It stores the device identity in `~/Library/Application Support/RDG/device.json` (mode 0600).
+4. **Pair:** run the command below and type the code at the prompt (the code is never put on a command line). The prompt wants the 10-character code from the gateway page, not a password of this Mac. It stores the device identity in `~/Library/Application Support/RDG/device.json` (mode 0600).
    ```sh
-   "$HOME/Applications/RDG/RDGAgentDial.app/Contents/MacOS/rdg-agent" --pair --gateway https://remote-mini.yapweijun1996.com
+   "$HOME/Applications/RDG/RDGAgentDial.app/Contents/MacOS/rdg-agent" --pair --gateway https://GATEWAY
    ```
 5. **Grant permissions:** `open -n -g "$HOME/Applications/RDG/RDGAgentDial.app" --args --request-permissions`, then in System Settings switch on Screen Recording and Accessibility ("Device Control and Data Access") for RDGAgentDial. If the entry does not appear, add the app with the plus button.
 6. **Autostart:** `sh agent/macos/autostart.sh install "$HOME/Applications/RDG/RDGAgentDial.app"`. It starts when that user logs in, not at the login window.

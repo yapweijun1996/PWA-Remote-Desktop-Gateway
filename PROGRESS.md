@@ -9,6 +9,14 @@ On `main`, with the CI run of each push passed (the first run of `9e8e6da` faile
 - `d6be127`: the Maven download retries temporary errors. Tested against a local server that answers 429, 503 and 404, and once against Maven Central.
 - `c4f63d3`: two update tests in `web/src/pwa.test.mjs` wait for the worker's version instead of 10 ms. One had failed on a busy machine; the other passed there even with its guard removed.
 
+Later the same day; the CI run of the merge `de3fca8`, which holds all of it, passed:
+
+- `6a4f07f`: PWA 1.6.0, the redesigned launcher.
+- `48cd1c9`: PWA 1.6.1. The launcher tells an ended access, an expired sign-in and a silent gateway apart and no longer blames the agent for them. Like 1.6.0 it was pushed with `[skip ci]` after all local checks.
+- Both releases went live on the second Mac: three replacements of its gateway container, about 1 s without an answer each. Record: `docs/20`; steps: `docs/12`.
+- `65210b4`: gateway fixes for two Macs in session, a clock set back and a session cancelled while connecting. On no live gateway yet (`task.md`).
+- Checked for `de3fca8` on the second Mac: web 293 passed; gateway 233 run, 0 failed, 1 skipped; browser suites main 26, agent 13, registry 15, connect and login passed. Run in two groups of three, because the machine was busy.
+
 Load numbers and release `48cd1c9` (1.6.1):
 
 - The Ubuntu guest shows its own load since the same day (`e2aa0db`). The second Mac waits for a new agent (`task.md`).
@@ -23,6 +31,11 @@ Lessons:
 - A fixed short wait in a test can fail for no reason or check nothing. Wait for the event. To prove the fix, delay the message on purpose, then break the product code and see the test fail.
 - When a browser check fails, first look for the commit where it began to fail; an expectation can be older than the design.
 - Several sessions work on this repository at the same time. The launcher release and the wait in `pwa.test.mjs` were each fixed twice on this day. Fetch and compare `origin/main` and the open branches before starting, and again before pushing.
+- A page must not name a cause it cannot know. Every failed status request showed "The agent is not connected", also when only the page's own access had ended, so the search started at the wrong computer. Tell the failures apart first, then offer the step that helps. To check it, restart the gateway while a page is open, and leave one open for more than an hour.
+- Prove a UI fix on the old page as well: the new check has to fail there, at the reported defect. Take the before and after pictures from the same made-up data and look at each one. Here a "normal" picture showed Unknown, because the state the script waited for was already true on the old page.
+- A merge without conflict marks can still be wrong. Two branches had both added the helper `unknownDevices`, and the merged file exported it twice. Read the merged files and run all checks again, not only those of the own change.
+- A check that grows can hit the product's own limits, and then fails at a later step with a misleading message (ten access verifications a minute, `context.md`). Test such a limit on purpose, as the last step.
+- A sign-in page is no proof that a gateway runs behind it. `docs/21` still sent people to an address without a tunnel; `docs/12` now has a check that tells the two apart.
 
 ## Multi-device mode — 2026-12-02
 
