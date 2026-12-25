@@ -308,8 +308,17 @@ Question raised: can the agent ship as a `.dmg` or `.exe` with an easy setup? An
 - Replaced later that day by image `sha256:6072de431909…`, built from commit `6a4f07f`: the same web build, and a gateway that sends the slow-viewer receipt. Only the gateway container was replaced, 0.7 s without an answer; the same checks passed, and the agent reconnected without being restarted or reinstalled. Rollback is `sha256:f0aa72d34b3d…` with its saved environment file. Not tried with a really slow viewer.
 - Update path, rehearsed in Chromium against a local server: a browser that has 1.5.0 installed shows 1.6.0 after one reload, because pages come from the network first. "Update to 1.6.0" then appears once, to replace the offline worker.
 
-## Update 2026-12-25: load numbers on the device cards (source only, not deployed)
+## Update 2026-12-25: launcher says why no desktop can be opened (PWA 1.6.1)
+- The launcher blamed the agent when only the page's own access had ended. It now tells an ended access, an expired Cloudflare Access sign-in, a silent gateway and too many verifications apart. The rules are in [docs/07](07_UI_UX.md), "When access or the gateway is the problem".
+- Deployed to the second Mac the same day: image `sha256:e91045d67562…`, built from commit `48cd1c9`, web build `1.6.1 (a54be621bd0bc2da)`. Only the gateway container was replaced, 1.3 s without an answer. The device file, all other settings and the database format are unchanged. Rollback is `sha256:6072de431909…` with its saved environment file.
+- Seen on the live page before the switch: 1.6.0, loaded 72 minutes earlier and with no gateway restart since, showed the paired Mac as Unknown with "The agent is not connected".
+- Confirmed on the live page after the switch, with a second restart (1.0 s) while 1.6.1 was open: 2.5 s after the restart began the page said that the access had ended and offered one button, one click brought the devices back, and the agent was never blamed. The agent process kept running and reconnected by itself.
+- Checked afterwards: every served file equals the reviewed build, protected routes refuse missing, forged and header-only identities, and the public address still leads to Access.
+- NOT VERIFIED: a real expired Access sign-in (only simulated), a gateway that stays silent for longer on the live site, Safari and iOS, a desktop session opened from the new page.
+
+## Update 2026-12-25: load numbers on the device cards (gateway and page live on the second Mac, no agent rebuilt)
 - The dial-out agent reports CPU, GPU, memory and storage every 10 s over its existing verified connection; the launcher shows them on each registered device. No new route, port, hostname or Access rule. Contract: `docs/08`; definitions: `agent/macos/README.md`.
 - Mixed versions keep working: an old agent sends nothing (shown as Unknown), and a new agent sends nothing to a gateway that does not announce `metrics`.
 - Verified locally: gateway tests; the real agent on a MacBook Air against a loopback gateway; the launcher in Chromium with a labelled registry test double.
-- NOT VERIFIED: the Mac minis, a deployed gateway, Safari and a real iPhone.
+- On the second Mac the gateway and the page have it since release 1.6.1 went live there. Its agent is still the old one, so the card says "No current load data"; numbers need a rebuilt agent, which needs its two macOS permissions again.
+- NOT VERIFIED: load numbers from a Mac mini, Safari and a real iPhone.
