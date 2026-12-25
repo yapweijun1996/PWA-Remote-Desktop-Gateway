@@ -9,10 +9,12 @@ import java.net.http.*;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.*;
 
 class GatewayIntegrationTest {
     @TempDir Path dir;GuacdFixture upstream;Main.Runtime runtime;Config c;String token,cookie,csrf;HttpClient client;Fixtures.Time time;
+    final AtomicInteger displayed=new AtomicInteger();
     @BeforeEach void setup() throws Exception {
         System.setProperty("jdk.httpclient.allowRestrictedHeaders","host");java.util.logging.LogManager.getLogManager().reset();
         upstream=new GuacdFixture();c=Fixtures.config(dir,upstream.server.getLocalPort(),"https://gateway.fixture.test");var key=Fixtures.key("fixture");
@@ -36,10 +38,12 @@ class GatewayIntegrationTest {
         if(assertion!=null)b.header("Cf-Access-Jwt-Assertion",assertion);if(appCookie!=null)b.header("Cookie",appCookie);if(origin!=null)b.header("Origin",origin);
         return b.buildAsync(URI.create("ws://127.0.0.1:"+runtime.port()+"/ws/sessions/"+id+"?"),new WebSocket.Listener(){
             @Override public void onOpen(WebSocket ws){ws.request(Long.MAX_VALUE);}
-            @Override public CompletionStage<?> onText(WebSocket ws,CharSequence data,boolean last){ws.request(1);return null;}
+            @Override public CompletionStage<?> onText(WebSocket ws,CharSequence data,boolean last){displayed.incrementAndGet();ws.request(1);return null;}
         });
     }
     static void until(java.util.function.BooleanSupplier condition) throws Exception {long end=System.nanoTime()+Duration.ofSeconds(4).toNanos();while(!condition.getAsBoolean()&&System.nanoTime()<end)Thread.sleep(20);assertTrue(condition.getAsBoolean());}
+    /** The first display message follows once the gateway has attached the tunnel. A clock moved before that ends the connection at its 10 s setup deadline. */
+    void untilConnected() throws Exception {until(()->displayed.get()>0);}
     String scopedBody(String intentId) throws Exception {return Config.JSON.writeValueAsString(Map.of("intentId",intentId));}
     void websocketFailure(int expectedStatus,CompletableFuture<WebSocket> attempt) {
         var failure=assertThrows(ExecutionException.class,()->attempt.get(4,TimeUnit.SECONDS));
@@ -74,7 +78,7 @@ class GatewayIntegrationTest {
         String id=intent("control");var foreign=request("POST","/api/session/bootstrap","{}",token,null,null,c.origin());assertEquals(200,foreign.statusCode());
         String foreignCookie=foreign.headers().firstValue("Set-Cookie").orElseThrow().split(";")[0];String foreignCsrf=Config.JSON.readTree(foreign.body()).path("csrfToken").asText();
         assertEquals(403,request("DELETE","/api/desktop-session",scopedBody(id),token,foreignCookie,foreignCsrf,c.origin()).statusCode());assertEquals(0,upstream.connections.get());
-        var live=ws(id,token,cookie,c.origin()).get(4,TimeUnit.SECONDS);until(()->upstream.parameters.containsKey("read-only"));
+        var live=ws(id,token,cookie,c.origin()).get(4,TimeUnit.SECONDS);untilConnected();
         time.advance(31);runtime.sessions.tick();assertSingleDesktopOpen(live);
         assertEquals(403,request("DELETE","/api/desktop-session",scopedBody(id),token,foreignCookie,foreignCsrf,c.origin()).statusCode());assertSingleDesktopOpen(live);
         assertEquals(204,request("DELETE","/api/desktop-session",scopedBody(id),token,cookie,csrf,c.origin()).statusCode());until(()->upstream.closed.get()==1 && live.isInputClosed());
@@ -209,12 +213,12 @@ class GatewayIntegrationTest {
         assertEquals(0,upstream.keys.get());assertNotNull(intent("control"));
     }
     @Test void liveIdleExpiryClosesBrowserAndUpstreamDespiteHeartbeat() throws Exception {
-        var live=ws(intent("control"),token,cookie,c.origin()).get(4,TimeUnit.SECONDS);until(()->upstream.parameters.containsKey("read-only"));
+        var live=ws(intent("control"),token,cookie,c.origin()).get(4,TimeUnit.SECONDS);untilConnected();
         live.sendText("0.,4.ping,1.1;",true).get(4,TimeUnit.SECONDS);time.advance(901);
         until(()->upstream.closed.get()==1 && live.isInputClosed());assertEquals(0,upstream.keys.get());
     }
     @Test void liveAbsoluteExpiryClosesBothEvenWithRecentInput() throws Exception {
-        var live=ws(intent("control"),token,cookie,c.origin()).get(4,TimeUnit.SECONDS);until(()->upstream.parameters.containsKey("read-only"));
+        var live=ws(intent("control"),token,cookie,c.origin()).get(4,TimeUnit.SECONDS);untilConnected();
         for(int n=0;n<4;n++){time.advance(800);live.sendText("3.key,2.99,1.1;3.key,2.99,1.0;",true).get(4,TimeUnit.SECONDS);int expected=(n+1)*2;until(()->upstream.keys.get()==expected);}
         time.advance(401);until(()->upstream.closed.get()==1 && live.isInputClosed());
     }

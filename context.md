@@ -32,7 +32,6 @@ The slow-viewer receipt (2026-12-25) is in source only. The second Mac's agent a
 - A key repeat of a held Command+V is not intercepted (code reading, not tested).
 - Trusted-device store: a denied check rolls back the deletion of expired records, so turning the clock back could make one valid again.
 - `contracts/openapi.yaml` and `docs/04` do not describe the anonymous records or `deviceId` in `/api/history`; `docs/08` does.
-- `GatewayIntegrationTest.scopedForeignAppIsDeniedBeforeAndAfterConsumedIntentExpiry` failed once on 2026-12-22 and passed on rerun; cause unknown.
 - `test:browser` failed once on 2026-12-25 at "Generic offline page", while six suites ran at the same time. Cause unknown. The check now waits up to 5 s for the page and reports which page was shown; since then it passed in every run, also under that load.
 
 ## Code map
