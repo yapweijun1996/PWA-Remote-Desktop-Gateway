@@ -20,6 +20,11 @@ export function deviceMetrics(value,status,now=Date.now()){
   if(status!=='ONLINE'||!Number.isInteger(age)||age<0||age*1000>METRICS_STALE_MS)return null;
   return {at:now-age*1000,cpu:percent(value.cpu),gpu:percent(value.gpu),memory:size(value.memory),disk:size(value.disk)};
 }
+/** The local device has a load panel only when the gateway reports its host; a gateway that answered is the device's own proof of life. */
+export const reportsLoad=item=>item?.kind==='local'&&'metrics' in item;
+export const localLoad=(devices,now=Date.now())=>devices.map(item=>reportsLoad(item)?{...item,metrics:deviceMetrics(item.metrics,'ONLINE',now)}:item);
+/** Takes only the load from a newer listing (null when it could not be read); every other fact stays as last shown. */
+export const withNewLoad=(devices,next)=>devices.map(item=>reportsLoad(item)?{...item,metrics:next?.find(other=>other.id===item.id)?.metrics??null}:item);
 /** Numbers are shown for a bounded time only, also when polling was paused by a session or a hidden page. */
 export const freshMetrics=(metrics,now=Date.now())=>metrics&&now-metrics.at<=METRICS_STALE_MS&&now>=metrics.at-1000?metrics:null;
 /** The registry could not be read: nothing earlier is kept as if it were current. */

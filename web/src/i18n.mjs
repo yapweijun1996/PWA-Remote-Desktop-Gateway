@@ -121,6 +121,7 @@ const entries = {
   'metrics.memory': ['RAM', '内存'],
   'metrics.disk': ['SSD', 'SSD'],
   'metrics.updated': ['Updated {time}', '更新于 {time}'],
+  'metrics.unavailable': ['Not available', '不可用'],
   'metrics.none': ['No current load data', '暂无最新负载数据'],
   'device.state.online': ['Online', '在线'],
   'device.state.offline': ['Offline', '离线'],

@@ -7,6 +7,9 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
   gateway:
+    # Load of this host on the local device card. Turn it on only when this host is also the desktop computer.
+    environment:
+      RDG_HOST_METRICS_ENABLED: ${RDG_HOST_METRICS_ENABLED:-false}
     extra_hosts:
       - "host.docker.internal:host-gateway"
 networks:

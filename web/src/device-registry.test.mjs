@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {registeredDevices,connectable,statusTone,sameDevices,pairingOffer,secondsLeft,countdown,displayCode,pairingCommand,cleanLabel,deviceMetrics,freshMetrics,unknownDevices,metricRows,METRICS_STALE_MS,MAX_DEVICES,PAIRABLE_TARGETS} from './device-registry.mjs';
+import {reportsLoad,localLoad,withNewLoad,registeredDevices,connectable,statusTone,sameDevices,pairingOffer,secondsLeft,countdown,displayCode,pairingCommand,cleanLabel,deviceMetrics,freshMetrics,unknownDevices,metricRows,METRICS_STALE_MS,MAX_DEVICES,PAIRABLE_TARGETS} from './device-registry.mjs';
 
 const id=n=>'dev_'+String(n).padStart(24,'0');
 const entry=(n,extra={})=>({id:id(n),label:'Mac '+n,targetOs:'macos',status:'ONLINE',createdAt:'2026-12-02T00:00:00Z',...extra});
@@ -66,4 +66,13 @@ test('An unreadable value is unknown, never 0, and does not hide the others',()=
 });
 test('New load numbers alone do not rebuild the cards',()=>{
   assert.equal(sameDevices(registeredDevices([entry(1,{metrics:load})]),registeredDevices([entry(1,{metrics:{...load,cpu:3}})])),true);
+});
+test('The local device shows load only when the gateway reports it, and loses it when a later listing fails',()=>{
+  const plain={id:'mac',kind:'local'},host={id:'vm',kind:'local',label:'VM',metrics:{...load,gpu:null}},link={id:'x',kind:'bookmark',metrics:load};
+  assert.deepEqual([plain,host,link,null].map(reportsLoad),[false,true,false,false]);
+  const [a,b,c]=localLoad([plain,host,link],10_000);assert.equal(a,plain);assert.equal(c,link);assert.equal(b.metrics.at,6000);assert.equal(b.metrics.gpu,null);
+  assert.equal(localLoad([{...host,metrics:null}])[0].metrics,null);
+  assert.equal(withNewLoad([b],[{...b,label:'other',metrics:{...b.metrics,cpu:3}}])[0].metrics.cpu,3);
+  assert.equal(withNewLoad([b],[{...b,label:'other'}])[0].label,'VM');
+  for(const next of [undefined,[]])assert.equal(withNewLoad([b],next)[0].metrics,null);assert.equal(withNewLoad([plain],undefined)[0],plain);
 });

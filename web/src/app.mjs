@@ -10,7 +10,7 @@ import {setupSoftKeyboard} from './soft-keyboard.mjs';
 import {setupMobileControls} from './mobile-controls.mjs';
 import {ClipboardMirror} from './clipboard-mirror.mjs';
 import {LocalClipboardSync} from './clipboard-sync.mjs';
-import {registeredDevices,unknownDevices,freshMetrics,metricRows,METRICS_HIGH,connectable,statusTone,sameDevices,pairingOffer,secondsLeft,countdown,displayCode,pairingCommand,cleanLabel,PAIRABLE_TARGETS,POLL_MS,PAIRING_POLL_MS} from './device-registry.mjs';
+import {registeredDevices,reportsLoad,localLoad,withNewLoad,unknownDevices,freshMetrics,metricRows,METRICS_HIGH,connectable,statusTone,sameDevices,pairingOffer,secondsLeft,countdown,displayCode,pairingCommand,cleanLabel,PAIRABLE_TARGETS,POLL_MS,PAIRING_POLL_MS} from './device-registry.mjs';
 
 const $=id=>document.getElementById(id),api=new GatewayAPI();
 let adapter=null,desktopIntentId=null,recoveryIntentId=null,device=null,diag=null,nodeId='',epoch=0,busy=false,update=null,updateSetup=false;
@@ -320,7 +320,7 @@ function renderDevices(devices){
     head.append(icon,names);article.append(head);
     const blocked=item.kind==='local'&&(item.desktopEnabled===false||item.status==='BLOCKED');
     const needsCredential=credentialSetupAllowed()&&diag.credentialConfigured!==true;
-    article.append(deviceStatus(item,{blocked,needsCredential}));
+    article.append(deviceStatus(item,{blocked,needsCredential}));if(reportsLoad(item))article.append(metricsPanel(item));
     if(item.kind==='local'){
       const engines=deviceEngines();if(engines)article.append(engines);
       const time=document.createElement('small');setMessage(time,'device.checked',()=>({date:formatDate(item.checkedAt)}));article.append(time);
@@ -383,22 +383,26 @@ function updateMetrics(panel,item){
   for(const {id,percent,detail} of metricRows(metrics)){
     const row=panel.querySelector(`[data-metric="${id}"]`),number=row.querySelector('strong');
     row.dataset.level=percent===null?'unknown':percent>=METRICS_HIGH?'high':'normal';
-    if(percent===null)setMessage(number,'device.state.unknown');else{messages.delete(number);number.textContent=percent+'%';}
+    if(percent===null)setMessage(number,metrics?'metrics.unavailable':'device.state.unknown');else{messages.delete(number);number.textContent=percent+'%';}
     row.querySelector('small').textContent=detail;row.querySelector('.metric-bar > span').style.width=(percent??0)+'%';
   }
   const time=panel.querySelector('.metrics-time');
   if(metrics)setMessage(time,'metrics.updated',()=>({time:new Intl.DateTimeFormat(getLocale(),{timeStyle:'medium'}).format(metrics.at)}));else setMessage(time,'metrics.none');
 }
-function updateAllMetrics(){for(const item of registered){const panel=$('deviceList').querySelector(`[data-device-id="${item.id}"] .device-metrics`);if(panel)updateMetrics(panel,item);}}
+function updateAllMetrics(){for(const item of [...localDevices.filter(reportsLoad),...registered]){const panel=$('deviceList').querySelector(`[data-device-id="${item.id}"] .device-metrics`);if(panel)updateMetrics(panel,item);}}
+async function fetchLocal(){return localLoad(await api.request('/api/devices'));}
 async function fetchRegistered(){return registryEnabled()?registeredDevices(await api.request('/api/registry/devices')):[];}
-/** Status follows the gateway while the launcher is visible and idle. A failed check shows UNKNOWN, never a stale ONLINE. */
-async function pollRegistered(){
+/** Status and load follow the gateway while the launcher is visible and idle. A failed check shows UNKNOWN, never a stale ONLINE. */
+async function pollDevices(){
   updateAllMetrics();   // first, and even when no poll follows: numbers that became too old are taken off the page
-  if(!registryEnabled()||busy||adapter||!api.csrf||document.hidden||registryPolling||$('revokeDeviceDialog').open)return;
-  const request=epoch;registryPolling=true;let next;
-  try{next=await fetchRegistered();}catch(error){if(request!==epoch||trustedLoginRequired(error))return;next=unknownDevices(registered);}
-  finally{registryPolling=false;}
-  if(request!==epoch||busy||adapter)return;
+  const load=localDevices.some(reportsLoad);
+  if(!(registryEnabled()||load)||busy||adapter||!api.csrf||document.hidden||registryPolling||$('revokeDeviceDialog').open)return;
+  const request=epoch;registryPolling=true;let next,local;
+  try{[next,local]=await Promise.allSettled([fetchRegistered(),load?fetchLocal():null]);}finally{registryPolling=false;}
+  if(request!==epoch||[next,local].some(result=>result.status==='rejected'&&trustedLoginRequired(result.reason)))return;
+  if(busy||adapter)return;
+  if(load)localDevices=withNewLoad(localDevices,local.value);
+  next=next.value??unknownDevices(registered);
   const same=sameDevices(registered,next);registered=next;
   if(same)updateAllMetrics();else renderDevices(localDevices);
 }
@@ -458,7 +462,7 @@ async function refreshStatus(){
   if(busy||adapter||!api.csrf)return;
   const request=epoch,button=$('refreshDevices');button.disabled=true;button.dataset.busy='true';
   try{
-    const [devices,diagnostics]=await Promise.all([api.request('/api/devices'),api.request('/api/diagnostics')]);
+    const [devices,diagnostics]=await Promise.all([fetchLocal(),api.request('/api/diagnostics')]);
     if(request!==epoch)return;diag=diagnostics;
     // The registry is listed separately; when it cannot be read its devices show UNKNOWN instead of a stale state.
     try{registered=await fetchRegistered();}catch{registered=unknownDevices(registered);}
@@ -470,7 +474,7 @@ async function initialize(){
   const request=++epoch;busy=true;clearPrivate();state(navigator.onLine?'AUTH_CHECK':'OFFLINE');$('reauth').hidden=true;
   try {
     const session=await api.bootstrap();if(request!==epoch)return;nodeId=session.nodeId;
-    const [devices,diagnostics]=await Promise.all([api.request('/api/devices'),api.request('/api/diagnostics')]);
+    const [devices,diagnostics]=await Promise.all([fetchLocal(),api.request('/api/diagnostics')]);
     if(request!==epoch)return;diag=diagnostics;trustedDevicesEnabled=diag.trustedDevicesEnabled===true;loadProfile();loadBackend();renderBackend();renderCredentialSetup();$('trustedDevicesBtn').hidden=!trustedDevicesEnabled;$('workspaceTrustedDevices').hidden=!trustedDevicesEnabled;
     try{registered=await fetchRegistered();}catch{registered=[];}
     if(request!==epoch)return;
@@ -672,9 +676,9 @@ function checkSession(){
     void end('REAUTH_REQUIRED');clearPrivate();$('reauth').hidden=false;
   }).finally(()=>{if(sessionCheck===check)sessionCheck=null;});
 }
-document.addEventListener('visibilitychange',()=>{if(document.hidden){clearCredentialInput();cancelNetworkProbe();}if(!document.hidden&&api.csrf)checkSession();if(!document.hidden)void pollRegistered();});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){clearCredentialInput();cancelNetworkProbe();}if(!document.hidden&&api.csrf)checkSession();if(!document.hidden)void pollDevices();});
 setInterval(()=>{if(adapter&&api.csrf)checkSession();},10000);
-setInterval(()=>{void pollRegistered();},POLL_MS);
+setInterval(()=>{void pollDevices();},POLL_MS);
 onLocaleChange(()=>{
   applyTranslations();
   for(const [node,{key,params}] of messages){if(node.isConnected)node.textContent=t(key,typeof params==='function'?params():params);else messages.delete(node);}

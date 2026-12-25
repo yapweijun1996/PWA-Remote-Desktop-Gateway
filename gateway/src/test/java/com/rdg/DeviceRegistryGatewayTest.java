@@ -22,11 +22,16 @@ class DeviceRegistryGatewayTest {
         System.setProperty("jdk.httpclient.allowRestrictedHeaders","host");java.util.logging.LogManager.getLogManager().reset();
         config=Fixtures.ownerSetupConfig(directory,"https://"+HOST);var clock=new Fixtures.Time();clock.now=Instant.now();var key=Fixtures.key("registry-fixture");
         registry=new DeviceRegistry(directory.resolve("registry"),clock);
-        runtime=new Main.Runtime(config,new AccessVerifier(config,clock,()->new JWKSet(key.toPublicJWK()).toString()),new GuacdConnector(config),clock,clock.nano::get,null,registry);
+        runtime=new Main.Runtime(config,new AccessVerifier(config,clock,()->new JWKSet(key.toPublicJWK()).toString()),new GuacdConnector(config),clock,clock.nano::get,null,registry,
+            HostMetrics.load(Map.of("RDG_HOST_METRICS_ENABLED","true"),proc(),directory,clock));
         client=HttpClient.newHttpClient();token=Fixtures.token(config,key,clock.instant(),3600,Map.of());
         wrongOwner=Fixtures.token(config,key,clock.instant(),3600,Map.of("email","other@fixture.test"));
         var response=request("POST","/api/session/bootstrap","{}",token,null,null,config.origin());assertEquals(200,response.statusCode());
         cookie=response.headers().firstValue("Set-Cookie").orElseThrow().split(";")[0];csrf=Config.JSON.readTree(response.body()).path("csrfToken").asText();
+    }
+    private Path proc() throws Exception {
+        var proc=Files.createDirectory(directory.resolve("proc"));Files.writeString(proc.resolve("stat"),"cpu 1 1 1 1 1 1 1 1 0 0\n");
+        Files.writeString(proc.resolve("meminfo"),"MemTotal: 1000 kB\nMemAvailable: 400 kB\n");return proc;
     }
     @AfterEach void close() throws Exception {if(runtime!=null)runtime.close();}
 
@@ -50,6 +55,14 @@ class DeviceRegistryGatewayTest {
         assertEquals(403,request("GET","/api/registry/devices",null,wrongOwner,cookie,null,null).statusCode());
         assertEquals(403,request("DELETE","/api/registry/devices/dev_"+"0".repeat(24),null,token,cookie,"wrong",config.origin()).statusCode());
         assertEquals(0,Config.JSON.readTree(ok("GET","/api/registry/devices",null).body()).size());
+    }
+
+    @Test void hostLoadIsOnTheLocalDeviceOnlyAndNeedsTheOwner() throws Exception {
+        assertEquals(401,request("GET","/api/devices",null,null,cookie,null,null).statusCode());
+        assertEquals(403,request("GET","/api/devices",null,wrongOwner,cookie,null,null).statusCode());
+        var local=Config.JSON.readTree(ok("GET","/api/devices",null).body()).get(0);
+        assertEquals(600L*1024,local.path("metrics").path("memory").path("used").longValue());assertTrue(local.path("metrics").path("gpu").isNull());
+        assertEquals(Set.of("ageSeconds","cpu","gpu","memory","disk"),new TreeSet<>(iterable(local.path("metrics").fieldNames())),"no path or host name");
     }
 
     @Test void pairingCodeIsMintedForTheOwnerAndOnlyTheOwnerSeesTheDevice() throws Exception {
