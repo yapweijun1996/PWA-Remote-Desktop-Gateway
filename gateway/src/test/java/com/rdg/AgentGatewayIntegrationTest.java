@@ -212,6 +212,16 @@ class AgentGatewayIntegrationTest {
         until(()->second.closed.get()&&agent.closed.get()==2);
     }
 
+    /** The viewer gives up while the socket to the agent is still opening: there is nothing to close yet, so the relay closes it later. */
+    @Test void aSessionCancelledWhileTheAgentSocketOpensSendsNoHelloAndClosesIt() throws Exception {
+        var app=runtime.sessions.bootstrap(new AccessVerifier.Identity("another-viewer",time.instant().plusSeconds(3600)),null).getValue();
+        var desktop=runtime.sessions.begin(app,runtime.sessions.intent(app,"fixture-mac","control","mac-native",DisplayQuality.BALANCED.id,"agent").id,"agent");
+        var relay=new AgentRelay(c,desktop,null,new AgentPolicy(desktop));desktop.pending(relay);desktop.end("USER_ENDED");
+        var failure=assertThrows(Failure.class,relay::connect);
+        until(()->agent.closed.get()==1);assertEquals(List.of(),agent.hellos,"no token and no capture for a viewer who has left");
+        assertEquals("SESSION_EXPIRED",failure.code);
+    }
+
     @Test void aStalledBrowserBackPressuresTheAgentWithoutQueueingAndInputStillFlows() throws Exception {
         agent.mode=AgentFixture.Mode.BLAST;
         String id=intent("control","agent");var browser=new Browser();browser.pause();

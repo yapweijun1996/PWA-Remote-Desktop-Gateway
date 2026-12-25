@@ -47,13 +47,13 @@ final class Sessions implements AutoCloseable {
         final String backend;
         final String device;
         private AutoCloseable upstream;
-        private boolean upstreamReady;
+        private volatile boolean upstreamReady;
         final DisplayQuality displayQuality;
         final boolean clipboard;
         final long connectingDeadline;
         final AtomicBoolean ended=new AtomicBoolean();
         volatile long lastInput;
-        private GuacamoleTunnel tunnel;
+        private volatile GuacamoleTunnel tunnel;
         private Session socket;
         private AutoCloseable pending;
         Desktop(Intent i,App app) { intentId=i.id;this.app=app;mode=i.mode;backend=i.backend;device=i.device;displayQuality=i.displayQuality;clipboard=i.clipboard;lastInput=ticker.getAsLong();connectingDeadline=lastInput+Duration.ofSeconds(10).toNanos(); }
@@ -92,7 +92,8 @@ final class Sessions implements AutoCloseable {
             synchronized(Sessions.this){if(upstreamClosed)desktops.remove(intentId,this);else cleanupUncertain=true;}
             audit.note(app.ref,"END",reason,auditDevice());
         }
-        synchronized boolean connected() {return (tunnel!=null||upstreamReady) && !ended.get();}
+        /** Takes no lock: callers hold the lock on all sessions, and end() keeps this desktop locked while its sockets close. */
+        boolean connected() {return (tunnel!=null||upstreamReady) && !ended.get();}
     }
     final Config config;
     final Clock clock;
