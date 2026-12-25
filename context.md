@@ -16,7 +16,8 @@ A browser (PWA) remote desktop for the owner's Macs: vanilla JavaScript client, 
 - Load of the gateway's own Linux host on the local device card (`HostMetrics.java`, `RDG_HOST_METRICS_ENABLED`, default off, set through `compose.linux-host.yaml`): in source and live on the Ubuntu guest since 2026-12-25 (`62ef12a`). For a host that is also the desktop, such as the Ubuntu guest; GPU shows N/A.
 - `localDevice.targetOS` in the device file may be `macOS` or `Linux`, and the page names the gateway's computer by it. The Ubuntu guest's file says `Linux`; gateways up to `62ef12a` refuse that, so a rollback restores the file together with the image.
 - Optional owner setup and remembered browsers: see `docs/18_OWNER_SETUP_AND_TRUSTED_DEVICES.md`.
-- **NOT VERIFIED:** a real desktop session opened from the 1.6.0 launcher, keyboard input effect, clipboard over the dial-out link, a real reboot with autostart, Safari and iOS, a second network, Cloudflare Free plan limits.
+- The owner confirmed a normal desktop session on the Ubuntu guest with 1.6.0 on 2026-12-25 (no detailed checks recorded).
+- **NOT VERIFIED:** keyboard input effect, clipboard over the dial-out link, a real reboot with autostart, Safari and iOS, a second network, Cloudflare Free plan limits.
 - **Not started:** Linux agent, Windows agent, signed installer and hardening (M3 to M5).
 - CI: `.github/workflows/ci.yml` runs the tests and the build on push and pull request. It does not run artifact, browser or device checks. See the Actions tab for results.
 
