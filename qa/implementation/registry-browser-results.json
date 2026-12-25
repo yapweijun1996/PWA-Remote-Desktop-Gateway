@@ -1,7 +1,7 @@
 {
   "status": "PASS",
-  "browser": "153.0.8010.12",
-  "build": "075f18e46c7c46c7",
+  "browser": "160.0.8195.19",
+  "build": "913fd81bb9156596",
   "fixture": true,
   "registryTestDouble": true,
   "realMac": false,
@@ -13,12 +13,17 @@
       "level": "LOCAL_FIXTURE_WITH_REGISTRY_TEST_DOUBLE"
     },
     {
+      "test": "Local load: shown only when reported, updated in place without a registry, removed when it cannot be read",
+      "status": "PASS",
+      "level": "LOCAL_FIXTURE_WITH_REGISTRY_TEST_DOUBLE"
+    },
+    {
       "test": "Listing: Online/Offline/Unknown as reported, malformed entries dropped, labels as text, no target fields",
       "status": "PASS",
       "level": "LOCAL_FIXTURE_WITH_REGISTRY_TEST_DOUBLE"
     },
     {
-      "test": "Load numbers: shown only for an Online device, Unknown when missing, updated in place, no overflow",
+      "test": "Load numbers: shown only for an Online device, one line when missing, updated in place, no overflow",
       "status": "PASS",
       "level": "LOCAL_FIXTURE_WITH_REGISTRY_TEST_DOUBLE"
     },
