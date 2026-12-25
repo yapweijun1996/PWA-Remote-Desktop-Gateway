@@ -10,10 +10,10 @@ A browser (PWA) remote desktop for the owner's Macs: vanilla JavaScript client, 
 ## Current state
 - Two desktop backends: Apache Guacamole 1.6.0 with `guacd` (VNC), and a macOS host agent that streams H.264 through a validating gateway relay.
 - Multi-device mode (pairing code, dial-out agent, device list, revoke) is implemented for macOS. It is off unless `RDG_DEVICE_REGISTRY_ENABLED=true`.
-- Live on two Macs of the owner: the first since 2026-12-02 (PWA 1.5.0), a second one with its own gateway since 2026-12-25 (PWA 1.6.0, gateway from `6a4f07f`, agent from `35be575`).
-- The launcher page is redesigned in release 1.6.0 (`docs/07_UI_UX.md`, "Launcher and preferences"). It runs on the second Mac since 2026-12-25 (web build `075f18e46c7c46c7`).
-- Release 1.6.1 (in source since 2026-12-25) makes the launcher tell an ended access, an expired Cloudflare sign-in and a silent gateway apart (`docs/07_UI_UX.md`, same section). `/build.json` of a site names the release it runs.
-- Device load (CPU, GPU, RAM, SSD) on the registered-device cards: in source since 2026-12-25, not in use on any site. It needs the registry mode, a new gateway and a rebuilt agent on each Mac.
+- Live on two Macs of the owner: the first since 2026-12-02 (PWA 1.5.0), a second one with its own gateway since 2026-12-25 (PWA 1.6.1, gateway from `48cd1c9`, agent from `35be575`).
+- The launcher page is redesigned in release 1.6.0 (`docs/07_UI_UX.md`, "Launcher and preferences").
+- Release 1.6.1 makes the launcher tell an ended access, an expired Cloudflare sign-in and a silent gateway apart (`docs/07_UI_UX.md`, same section). It runs on the second Mac since 2026-12-25 (web build `a54be621bd0bc2da`). `/build.json` of a site names the release it runs.
+- Device load (CPU, GPU, RAM, SSD) on the registered-device cards: in source since 2026-12-25. It needs the registry mode, a new gateway and a rebuilt agent on each Mac. The second Mac has the gateway and the page but still the old agent, so its card says "No current load data".
 - Load of the gateway's own Linux host on the local device card (`HostMetrics.java`, `RDG_HOST_METRICS_ENABLED`, default off, set through `compose.linux-host.yaml`): in source and live on the Ubuntu guest since 2026-12-25 (`62ef12a`). For a host that is also the desktop, such as the Ubuntu guest; GPU shows N/A.
 - `localDevice.targetOS` in the device file may be `macOS` or `Linux`, and the page names the gateway's computer by it. The Ubuntu guest's file says `Linux`; gateways up to `62ef12a` refuse that, so a rollback restores the file together with the image.
 - Optional owner setup and remembered browsers: see `docs/18_OWNER_SETUP_AND_TRUSTED_DEVICES.md`.
