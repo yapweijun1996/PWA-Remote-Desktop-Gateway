@@ -2,7 +2,7 @@
 
 Read this first. It says what exists now and where it lives. `AGENTS.md` holds the rules; this file holds no rules of its own.
 
-Last updated: 2026-12-25. Deployment facts come from `task.md` and `PROGRESS.md` as of 2026-12-02. Seen from outside on 2026-12-25: `remote.yapweijun1996.com` works but lists only the Ubuntu VM and has no registry route (404), and `remote-mini.yapweijun1996.com`, the documented multi-device address, answers Cloudflare error 1033 (no tunnel connected).
+Last updated: 2026-12-25. Deployment facts come from `task.md` and `PROGRESS.md` as of 2026-12-02. Seen from outside on 2026-12-25: `remote.yapweijun1996.com` runs `62ef12a` and lists only the Ubuntu VM, with the registry switched off, and `remote-mini.yapweijun1996.com`, the documented multi-device address, answers Cloudflare error 1033 (no tunnel connected).
 
 ## What this is
 A browser (PWA) remote desktop for the owner's Macs: vanilla JavaScript client, Java 17 gateway on embedded Tomcat 9, Cloudflare Access and Tunnel in front. It is an implemented application, not only a specification.
@@ -10,7 +10,7 @@ A browser (PWA) remote desktop for the owner's Macs: vanilla JavaScript client, 
 ## Current state
 - Two desktop backends: Apache Guacamole 1.6.0 with `guacd` (VNC), and a macOS host agent that streams H.264 through a validating gateway relay.
 - Multi-device mode (pairing code, dial-out agent, device list, revoke) is implemented for macOS and live on one Mac. It is off unless `RDG_DEVICE_REGISTRY_ENABLED=true`.
-- Device load (CPU, GPU, RAM, SSD) on the registered-device cards: in source and live on the Ubuntu guest since 2026-12-25 (`62ef12a`). It needs the registry mode, a new gateway and a rebuilt agent on each Mac.
+- Device load (CPU, GPU, RAM, SSD) on the registered-device cards: in source since 2026-12-25, not in use on any site. It needs the registry mode, a new gateway and a rebuilt agent on each Mac.
 - Load of the gateway's own Linux host on the local device card (`HostMetrics.java`, `RDG_HOST_METRICS_ENABLED`, default off, set through `compose.linux-host.yaml`): in source and live on the Ubuntu guest since 2026-12-25 (`62ef12a`). For a host that is also the desktop, such as the Ubuntu guest; GPU shows N/A.
 - Optional owner setup and remembered browsers: see `docs/18_OWNER_SETUP_AND_TRUSTED_DEVICES.md`.
 - **NOT VERIFIED:** keyboard input effect, clipboard over the dial-out link, a real reboot with autostart, Safari and iOS, a second network, Cloudflare Free plan limits.
@@ -80,4 +80,4 @@ npm run build           # web and gateway, with dependency verification
 - `qa/acceptance-matrix.csv` does not include later observations.
 - `AI_AGENT_TASK_PROMPT.md` was written before the app existed.
 - `docs/01` to `docs/11` began as that specification. Some have been updated with the code (for example `docs/08`); 01, 02, 04, 05, 10 and 11 have not changed since 2026-10-02.
-- `AGENTS.md` requires a signed Access JWT on every protected API and WebSocket upgrade. The trusted-browser mode and the `/agent/*` bypass are owner-approved exceptions recorded in `docs/18` and `docs/20`. They do not permit further exceptions.
+- `AGENTS.md` requires a signed Access JWT on every protected API and WebSocket upgrade. The trusted-browser mode and the `/agent/*` bypass are owner-approved exceptions recorded in `docs/18` and `docs/20`. They do not permit further exceptions. On `remote.yapweijun1996.com` the bypass was removed on 2026-12-25. Owner rule: a site shows a computer's load only if that site can also open its desktop.
