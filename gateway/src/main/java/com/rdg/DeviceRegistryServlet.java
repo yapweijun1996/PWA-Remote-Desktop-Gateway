@@ -20,7 +20,7 @@ final class DeviceRegistryServlet extends HttpServlet {
             String path=request.getRequestURI(),method=request.getMethod();
             if(path.equals("/api/registry/devices")&&method.equals("GET")) {
                 var list=new ArrayList<Map<String,Object>>();
-                for(var d:registry.list(subject))list.add(Map.of("id",d.id(),"label",d.label(),"targetOs",d.targetOs(),"status",hub.status(d.id()),"createdAt",d.createdAt().toString()));
+                for(var d:registry.list(subject))list.add(view(d,hub.snapshot(d.id())));
                 send(response,200,list);
             }else if(path.equals("/api/registry/pairing-codes")&&method.equals("POST")) {
                 JsonNode b=body(request);Config.fields(b,Set.of("label","targetOs"));
@@ -34,6 +34,12 @@ final class DeviceRegistryServlet extends HttpServlet {
             }else throw new Failure(404,"NOT_FOUND");
         }catch(Failure f){audit.refused(ref(request),f);GatewayFilter.error(response,f);}
         catch(Exception e){GatewayFilter.error(response,new Failure(500,"INTERNAL_ERROR"));}
+    }
+    /** {@code metrics} is always present: null when the device is not ONLINE, sends none, or the last sample is too old. */
+    private static Map<String,Object> view(DeviceRegistry.DeviceInfo d,DeviceHub.Snapshot now) {
+        var view=new LinkedHashMap<String,Object>();   // Map.of refuses null
+        view.put("id",d.id());view.put("label",d.label());view.put("targetOs",d.targetOs());view.put("status",now.status());view.put("createdAt",d.createdAt().toString());
+        view.put("metrics",now.metrics()==null?null:now.metrics().view(now.metricsAgeSeconds()));return view;
     }
     private static String ref(HttpServletRequest r){return ((Sessions.App)r.getAttribute("app")).ref;}
     private static String text(JsonNode n,String key){if(!n.path(key).isTextual()||n.path(key).textValue().length()>80)throw new Failure(400,"INVALID_REQUEST");return n.path(key).textValue();}

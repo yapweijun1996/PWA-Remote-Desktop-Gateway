@@ -38,7 +38,7 @@
     },
     "gateway-amd64": {
       "path": "deployment/deb-locks/gateway-amd64.lock",
-      "sha256": "fcfbef3cc45b1c89b8aff903e4b146c92f7b7dec310fc8b4a84e54f6c159b6d5",
+      "sha256": "910c22da94c7aad681ee5374f978c733bbf39bb4b92105fd14bc8b888bbbdeab",
       "artifacts": 1,
       "sourceRepositories": [
         "https://archive.ubuntu.com/ubuntu",
@@ -92,7 +92,7 @@
       "libssl3_3.0.2-0ubuntu1.31_arm64.deb": "https://ports.ubuntu.com/ubuntu-ports/pool/main/o/openssl/libssl3_3.0.2-0ubuntu1.31_arm64.deb"
     },
     "gateway-amd64": {
-      "libssl3_3.0.2-0ubuntu1.30_amd64.deb": "https://archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl3_3.0.2-0ubuntu1.30_amd64.deb"
+      "libssl3_3.0.2-0ubuntu1.31_amd64.deb": "https://archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl3_3.0.2-0ubuntu1.31_amd64.deb"
     },
     "guacd-runtime-arm64": {
       "ca-certificates_20261130ubuntu0.24.04.1_all.deb": "https://ports.ubuntu.com/ubuntu-ports/pool/main/c/ca-certificates/ca-certificates_20261130ubuntu0.24.04.1_all.deb",

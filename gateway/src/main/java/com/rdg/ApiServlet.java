@@ -7,9 +7,10 @@ import java.util.*;
 
 final class ApiServlet extends HttpServlet {
     final Config config;final Sessions sessions;
-    final TrustedDeviceStore trusted;
+    final TrustedDeviceStore trusted;final HostMetrics host;
     ApiServlet(Config c,Sessions s){this(c,s,null);}
-    ApiServlet(Config c,Sessions s,TrustedDeviceStore t){config=c;sessions=s;trusted=t;}
+    ApiServlet(Config c,Sessions s,TrustedDeviceStore t){this(c,s,t,null);}
+    ApiServlet(Config c,Sessions s,TrustedDeviceStore t,HostMetrics h){config=c;sessions=s;trusted=t;host=h;}
     @Override protected void service(HttpServletRequest r,HttpServletResponse res) throws IOException {
         try {
             String path=r.getRequestURI(),method=r.getMethod();var app=(Sessions.App)r.getAttribute("app");
@@ -55,7 +56,8 @@ final class ApiServlet extends HttpServlet {
                 var status=config.desktopStatus();boolean enabled=(Boolean)status.get("desktopEnabled");
                 var local=new LinkedHashMap<String,Object>(Map.of("id",config.deviceId(),"label",config.label(),"kind","local",
                     "status",enabled?"GATEWAY_REACHABLE":"BLOCKED","checkedAt",sessions.clock.instant().toString(),"launchUrl",config.origin()+"/"));
-                local.putAll(status);local.put("backends",config.backends());
+                local.putAll(status);local.put("backends",config.backends());local.put("targetOs",config.targetOs());
+                if(host!=null)local.put("metrics",host.view());   // absent when this gateway does not report its host
                 if(!enabled)local.put("blockedReason",config.desktopBlockedReason());
                 list.add(local);
                 for(JsonNode b:config.bookmarks())list.add(Map.of("id",b.path("id").asText(),"label",b.path("label").asText(),"kind","bookmark","status","UNVERIFIED","launchUrl",b.path("url").asText()));

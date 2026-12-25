@@ -24,11 +24,11 @@ const until=async(condition,name,ms=8000)=>{const end=Date.now()+ms;while(Date.n
 const id=n=>'dev_'+String(n).padStart(24,'0');
 
 // ---- registry test double -------------------------------------------------------------------------------------------
-const double={enabled:false,listFails:false,devices:[],pairing:{ttlMs:600000,status:201,code:'ABCDE23456'},pairingBodies:[],revoked:[],intentBodies:[],revokeSocket:false};
+const double={enabled:false,listFails:false,devices:[],pairing:{ttlMs:600000,status:201,code:'ABCDE23456'},local:undefined,localOs:undefined,localFails:false,pairingBodies:[],revoked:[],intentBodies:[],revokeSocket:false};
 let localId=null;
 const json=(route,status,body)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(body)});
 await page.route('**/api/diagnostics',async route=>{const response=await route.fetch(),body=await response.json();if(double.enabled)body.deviceRegistryEnabled=true;await json(route,200,body);});
-await page.route('**/api/devices',async route=>{const response=await route.fetch(),body=await response.json();localId=body[0].id;await json(route,200,body);});
+await page.route('**/api/devices',async route=>{const response=await route.fetch(),body=await response.json();localId=body[0].id;if(double.localFails)return json(route,503,{code:'UNAVAILABLE'});if(double.local!==undefined)body[0].metrics=double.local;if(double.localOs)body[0].targetOs=double.localOs;await json(route,200,body);});
 await page.route('**/api/registry/devices',route=>double.listFails?json(route,503,{code:'REGISTRY_UNAVAILABLE'}):json(route,200,double.devices));
 await page.route('**/api/registry/devices/*',route=>{
   if(route.request().method()!=='DELETE')return json(route,404,{code:'NOT_FOUND'});
@@ -57,6 +57,7 @@ await page.routeWebSocket(/\/ws\/agent\//,socket=>{
 });
 const card=label=>page.locator('#deviceList .device',{has:page.getByRole('heading',{name:label,exact:true})});
 const openSettings=async()=>{if(!await page.locator('#connectionSettings').evaluate(node=>node.open))await page.locator('#connectionSettings > summary').click();};
+const noLoad=async row=>await row.locator('.device-metrics dl').isHidden()&&await row.locator('.metrics-time').innerText()==='No current load data';
 const chosen=async(target,name)=>check(await target.evaluate(node=>node.classList.contains('selected')&&node.querySelector('.device-choice').checked)&&await page.locator('#deviceList .device.selected').count()===1,name);
 const localCard=page.locator('#deviceList .device:not(.registered)');
 const refresh=async()=>{await page.locator('#refreshDevices').click();await until(async()=>!await page.locator('#refreshDevices').isDisabled(),'refresh finished');};
@@ -68,6 +69,28 @@ try {
   check(await page.locator('#deviceList .device.registered').count()===0,'No registered cards while the registry is off');
   check(await page.locator('#deviceList .device').count()===1,'The local device card is unchanged');
   pass('Registry off: the launcher is unchanged (no Add device, no registered cards)');
+
+  // ---- load of the gateway's own host on the local card (LABELLED TEST DATA), registry still off ---------------------
+  const own=page.locator('#deviceList .device').first(),ownMetric=name=>own.locator(`[data-metric="${name}"] strong`).innerText();
+  check(await own.locator('.device-metrics').count()===0,'No load panel when the gateway does not report its host');
+  const hostLoad=cpu=>({ageSeconds:1,cpu,gpu:null,memory:{used:5*2**30,total:7*2**30},disk:{used:384e9,total:1064e9}});
+  check((await own.locator('.device-detail').innerText()).replaceAll('\u00a0',' ').startsWith('Gateway Mac · '),'The gateway of this fixture is a Mac');
+  double.local=hostLoad(22);double.localOs='linux';await page.reload();await waitState('READY');
+  for(const place of ['#deviceList .device .device-detail','#connectDetail'])check((await page.locator(place).innerText()).replaceAll('\u00a0',' ').startsWith('Gateway Linux computer · '),'A Linux gateway computer is not called a Mac: '+place);
+  check(await ownMetric('cpu')==='22%'&&await ownMetric('memory')==='71%'&&await ownMetric('disk')==='36%','The local card shows its load');
+  check(await ownMetric('gpu')==='N/A','A GPU that cannot be read is N/A, never 0');
+  for(const [name,width,height] of [['desktop',1280,900],['phone',375,812]]){
+    await page.setViewportSize({width,height});
+    check(!await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth),'No horizontal scrolling with local load: '+name);
+    await page.screenshot({path:`output/playwright/host-metrics-${name}-TESTDATA.png`,fullPage:true});
+  }
+  await page.setViewportSize({width:1280,height:900});
+  await page.locator('#consent').check();double.local=hostLoad(64);
+  await until(async()=>await ownMetric('cpu')==='64%','poll updates the local load without a registry',14000);
+  check(await page.locator('#consent').isChecked()&&await own.evaluate(node=>node.classList.contains('selected')),'New load keeps the choice and the form');
+  double.localFails=true;await until(async()=>await noLoad(own),'a failed poll takes the local load off the page',14000);
+  double.localFails=false;double.local=double.localOs=undefined;
+  pass('Local load: shown only when reported, updated in place without a registry, removed when it cannot be read');
 
   // ---- listing: display facts only, never a fabricated ONLINE -------------------------------------------------------
   double.enabled=true;
@@ -88,6 +111,28 @@ try {
   check(!(await page.locator('#deviceList').innerHTML()).match(/10\.0\.0\.9|5900|evil\.example/),'Target-like fields in a listing are not rendered');
   await chosen(card('Office Mac'),'A registered device that is Online is offered first');
   pass('Listing: Online/Offline/Unknown as reported, malformed entries dropped, labels as text, no target fields');
+
+  // ---- load numbers (LABELLED TEST DATA) ------------------------------------------------------------------------------
+  const load=(cpu,gpu=0)=>({ageSeconds:2,cpu,gpu,memory:{used:13*2**30,total:32*2**30},disk:{used:225e9,total:245e9}});
+  const metric=(label,name)=>card(label).locator(`[data-metric="${name}"] strong`).innerText();
+  const setLoad=(target,metrics)=>{double.devices=double.devices.map(device=>device.id===id(target)?{...device,metrics}:device);};
+  check(await noLoad(card('Office Mac')),'An agent that sends no numbers shows no numbers, never 0');
+  setLoad(1,load(41,null));setLoad(3,load(77));await refresh();
+  check(await metric('Office Mac','cpu')==='41%'&&await metric('Office Mac','gpu')==='N/A'&&await metric('Office Mac','memory')==='41%'&&await metric('Office Mac','disk')==='92%','Reported numbers are shown and an unreadable one is N/A');
+  check(await card('Office Mac').locator('[data-metric="disk"]').getAttribute('data-level')==='high','A nearly full disk is marked');
+  check(await card('Lab Mac').locator('.device-metrics').count()===0,'Numbers of a device that is not Online are not shown');
+  await card('Office Mac').locator('.device-menu > summary').click();setLoad(1,load(63));
+  await until(async()=>await metric('Office Mac','cpu')==='63%','poll updates the numbers',14000);
+  check(await card('Office Mac').locator('.device-menu').evaluate(node=>node.open),'New numbers do not close an open menu');
+  await card('Office Mac').locator('.device-menu > summary').click();
+  for(const [name,width,height] of [['desktop',1280,900],['phone',375,812]]){
+    await page.setViewportSize({width,height});
+    check(!await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth),'No horizontal scrolling with load numbers: '+name);
+    check(await card('Office Mac').evaluate(row=>row.querySelector('.device-menu').getBoundingClientRect().bottom<=row.querySelector('.device-metrics').getBoundingClientRect().top),'The menu stays beside the name, above the load numbers: '+name);
+    await card('Office Mac').scrollIntoViewIfNeeded();await page.screenshot({path:`output/playwright/metrics-${name}-TESTDATA.png`,fullPage:true});
+  }
+  await page.setViewportSize({width:1280,height:900});
+  pass('Load numbers: shown only for an Online device, one line when missing, updated in place, no overflow');
 
   // ---- choosing a registered device and connecting -------------------------------------------------------------------
   await localCard.locator('.device-choice').check();await refresh();
@@ -118,6 +163,7 @@ try {
   double.devices=double.devices.map(device=>device.id===id(1)?{...device,status:'ONLINE'}:device);double.listFails=true;
   await until(async()=>(await card('Office Mac').locator('.device-status strong').innerText())==='Unknown','failed poll shows Unknown',14000);
   check((await page.locator('#deviceList .device.registered .device-status strong').allInnerTexts()).every(text=>text==='Unknown'),'A failed listing shows every device as Unknown, never a stale Online');
+  check(await page.locator('#deviceList .device.registered .device-metrics').count()===0,'A failed listing takes the load numbers off the page');
   double.listFails=false;await refresh();
   check((await card('Office Mac').locator('.device-status strong').innerText())==='Online','A manual refresh shows the reported state again');
   pass('Polling: status follows the gateway within the poll interval; a failed listing shows Unknown');

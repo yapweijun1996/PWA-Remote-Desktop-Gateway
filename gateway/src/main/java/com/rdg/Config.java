@@ -10,7 +10,9 @@ record Config(String nodeId, String origin, String issuer, String audience, Stri
               String ownerSubject, String deviceId, String label, String targetHost, int targetPort,
               Path secret, String guacdHost, int guacdPort, String listenAddress, int listenPort,
               Path stateDir, Path webDir, JsonNode bookmarks, Map<String,Integer> keysyms,
-              DesktopPolicy desktopPolicy, DesktopCredentialStore credentialStore, AgentSettings agent) {
+              DesktopPolicy desktopPolicy, DesktopCredentialStore credentialStore, AgentSettings agent, String targetOs) {
+    /** Accepted `targetOS` values and the id the page gets, as in the device registry. */
+    static final Map<String,String> TARGET_SYSTEMS=Map.of("macOS","macos","Linux","linux");
     enum DesktopPolicy { FULL, BLOCKED, OWNER_SETUP }
     /** Optional host agent backend (docs/19). Disabled unless the owner turns it on; the VNC backend is unaffected. */
     record AgentSettings(boolean enabled, String host, int port, Path tokenFile) {
@@ -46,6 +48,16 @@ record Config(String nodeId, String origin, String issuer, String audience, Stri
         if ((desktopPolicy == DesktopPolicy.OWNER_SETUP) != (credentialStore != null))
             throw new IllegalArgumentException("Invalid credential policy");
         Objects.requireNonNull(agent, "Explicit agent settings required");
+        Objects.requireNonNull(targetOs, "Explicit target system required");
+    }
+    Config(String nodeId, String origin, String issuer, String audience, String ownerEmail,
+           String ownerSubject, String deviceId, String label, String targetHost, int targetPort,
+           Path secret, String guacdHost, int guacdPort, String listenAddress, int listenPort,
+           Path stateDir, Path webDir, JsonNode bookmarks, Map<String,Integer> keysyms,
+           DesktopPolicy desktopPolicy, DesktopCredentialStore credentialStore, AgentSettings agent) {
+        this(nodeId, origin, issuer, audience, ownerEmail, ownerSubject, deviceId, label,
+            targetHost, targetPort, secret, guacdHost, guacdPort, listenAddress, listenPort,
+            stateDir, webDir, bookmarks, keysyms, desktopPolicy, credentialStore, agent, "macos");
     }
     Config(String nodeId, String origin, String issuer, String audience, String ownerEmail,
            String ownerSubject, String deviceId, String label, String targetHost, int targetPort,
@@ -131,7 +143,7 @@ record Config(String nodeId, String origin, String issuer, String audience, Stri
         JsonNode dev = root.path("localDevice");
         fields(dev, Set.of("id","label","targetOS","upstreamHost","upstreamPort","credentialRef"));
         String device = id(dev.path("id").asText()), label = dev.path("label").asText();
-        if (label.isBlank() || label.length() > 80 || !dev.path("targetOS").asText().equals("macOS")) throw new IllegalArgumentException("Invalid target");
+        if (label.isBlank() || label.length() > 80 || !TARGET_SYSTEMS.containsKey(dev.path("targetOS").asText())) throw new IllegalArgumentException("Invalid target");
         String host = dev.path("upstreamHost").asText();
         if (!Set.of("host.docker.internal","127.0.0.1").contains(host) || !dev.path("upstreamPort").isInt() || dev.path("upstreamPort").intValue()!=5900)
             throw new IllegalArgumentException("Target outside supported local boundary");
@@ -175,7 +187,7 @@ record Config(String nodeId, String origin, String issuer, String audience, Stri
         return new Config(node,origin,issuer,audience,email,env.getOrDefault("RDG_OWNER_SUBJECT",""),device,label,host,5900,
             secret,env.getOrDefault("RDG_GUACD_HOST","127.0.0.1"),port(env.getOrDefault("RDG_GUACD_PORT","4822")),
             address,port(env.getOrDefault("RDG_LISTEN_PORT","32120")),stateDir,
-            Path.of(env.getOrDefault("RDG_WEB_DIR","web/dist")),bookmarks,Map.copyOf(keysyms),desktopPolicy,store,AgentSettings.load(env));
+            Path.of(env.getOrDefault("RDG_WEB_DIR","web/dist")),bookmarks,Map.copyOf(keysyms),desktopPolicy,store,AgentSettings.load(env),TARGET_SYSTEMS.get(dev.path("targetOS").asText()));
     }
     static void fields(JsonNode node, Set<String> allowed) {
         if (!node.isObject()) throw new Failure(400,"INVALID_REQUEST");

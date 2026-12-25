@@ -54,6 +54,10 @@ Instead of listening on loopback, the agent can dial the gateway and serve sessi
   `device.json` (0600) with the Device ID, gateway URL and private key. An existing identity is never replaced.
 - Run: `rdg-agent --dial [--device-file <path>]`
   Handshake `hello{deviceId}` → `challenge{nonce}` → `proof{signature}` → `ready`, then a heartbeat every 10 s.
+- Load numbers: when the gateway's `ready` says `"metrics":1`, the agent also sends CPU, GPU, memory and storage every 10 s
+  (`Sources/Metrics.swift`; system calls only, no permission, no child process). CPU is the average since the previous
+  sample. GPU is the driver's own momentary figure, an undocumented key that may be missing (sent as `null`). Memory used is
+  app + wired + compressed. Storage used is the data volume's capacity minus free space, with purgeable space counted as used.
   A controller session starts with the gateway's `hello` (docs/19, no token) and ends with `end`; the agent releases all
   keys, stops capture and answers `ended`. Reconnect uses exponential backoff with jitter; nothing is replayed.
 - Liveness: the gateway sends nothing of its own while idle, so after `ready` the agent sends a WebSocket ping every 5 s.

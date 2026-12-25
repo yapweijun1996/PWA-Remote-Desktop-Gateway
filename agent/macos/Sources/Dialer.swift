@@ -84,6 +84,10 @@ final class Dialer {
     private let livenessTemplate: Liveness
     private var liveness: Liveness
     private var livenessTimer: DispatchSourceTimer?
+    /// Load readings (docs/08) run on their own queue: they must never delay input, liveness or the end of a session.
+    private let metricsQueue = DispatchQueue(label: "rdg.metrics", qos: .utility)
+    private let sampler = MetricsSampler()
+    private var metricsTimer: DispatchSourceTimer?
     private var pings: UInt32 = 0
     private var attempt = 0
     private var generation = 0
@@ -158,6 +162,8 @@ final class Dialer {
                 timer.setEventHandler { [weak self] in self?.send(["t": "heartbeat"]) }
                 timer.resume(); heartbeat = timer
                 startLiveness()
+                // Sent only to a gateway that says it accepts them: an older one closes the link on an unknown message.
+                if (message["metrics"] as? NSNumber)?.intValue == 1 { startMetrics() }
             default: lost("HANDSHAKE_FAILED")
             }
             return
@@ -186,6 +192,22 @@ final class Dialer {
         default:
             session?.handle(message)   // input with no session is ignored, never queued
         }
+    }
+
+    /// The first reading only sets the CPU baseline; the first message follows 2 s later, then one every 10 s.
+    private func startMetrics() {
+        let current = generation, sampler = sampler
+        metricsQueue.async { sampler.reset(); _ = sampler.sample() }
+        let timer = DispatchSource.makeTimerSource(queue: metricsQueue)
+        timer.schedule(deadline: .now() + 2, repeating: 10, leeway: .seconds(1))
+        timer.setEventHandler { [weak self] in
+            let message = sampler.sample().message
+            self?.queue.async {
+                guard let self, current == self.generation, self.verified else { return }   // never on a later link
+                self.send(message)
+            }
+        }
+        timer.resume(); metricsTimer = timer
     }
 
     private func startLiveness() {
@@ -227,6 +249,7 @@ final class Dialer {
         generation += 1
         heartbeat?.cancel(); heartbeat = nil
         livenessTimer?.cancel(); livenessTimer = nil
+        metricsTimer?.cancel(); metricsTimer = nil
         let ending = session; session = nil
         ending?.end(reason)
         connection?.stateUpdateHandler = nil

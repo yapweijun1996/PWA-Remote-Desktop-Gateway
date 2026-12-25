@@ -53,7 +53,7 @@ function accept(request, socket) {
 }
 
 try {
-  execFileSync('swiftc', ['-swift-version', '5', '-parse-as-library', join(here, '../Sources/Dialer.swift'), join(here, '../Sources/Liveness.swift'),
+  execFileSync('swiftc', ['-swift-version', '5', '-parse-as-library', join(here, '../Sources/Dialer.swift'), join(here, '../Sources/Liveness.swift'), join(here, '../Sources/Metrics.swift'),
     join(here, 'dialer-harness.swift'), '-o', binary], { stdio: 'inherit' });
   execFileSync(binary, [], { stdio: 'inherit' });
   server = createServer();

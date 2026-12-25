@@ -58,7 +58,7 @@ class OwnerSetupGatewayIntegrationTest {
     }
     @Test void provisionEnablesIntentWithTruthfulStatusAndActiveReplaceRefusalWithoutSecretExposure() throws Exception {
         var before=Config.JSON.readTree(request("GET","/api/devices",null,token,cookie,null,null,"gateway.fixture.test").body()).get(0);
-        assertEquals("BLOCKED",before.path("status").asText());assertEquals("VNC_CREDENTIAL_REQUIRED",before.path("blockedReason").asText());
+        assertFalse(before.has("metrics"),"host load is off by default");assertEquals("macos",before.path("targetOs").asText());assertEquals("BLOCKED",before.path("status").asText());assertEquals("VNC_CREDENTIAL_REQUIRED",before.path("blockedReason").asText());
         assertTrue(before.path("credentialSetupEnabled").booleanValue());assertFalse(before.path("credentialConfigured").booleanValue());
         assertEquals("UNVERIFIED_TEST_PROFILE",before.path("keyboardCalibration").asText());
         var provision=setupCredential("{\"password\":\"fixture-only-private-marker\"}");assertEquals(200,provision.statusCode());

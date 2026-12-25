@@ -2,7 +2,7 @@
 
 Read this first. It says what exists now and where it lives. `AGENTS.md` holds the rules; this file holds no rules of its own.
 
-Last updated: 2026-12-25. Facts about the first Mac come from `task.md` and `PROGRESS.md` as of 2026-12-02 and were not re-checked since.
+Last updated: 2026-12-25. Facts about the first Mac come from `task.md` and `PROGRESS.md` as of 2026-12-02 and were not re-checked since. On `remote.yapweijun1996.com` the Ubuntu guest runs `e2aa0db` (PWA 1.6.0) since 2026-12-25, with the registry switched off.
 
 ## What this is
 A browser (PWA) remote desktop for the owner's Macs: vanilla JavaScript client, Java 17 gateway on embedded Tomcat 9, Cloudflare Access and Tunnel in front. It is an implemented application, not only a specification.
@@ -12,8 +12,12 @@ A browser (PWA) remote desktop for the owner's Macs: vanilla JavaScript client, 
 - Multi-device mode (pairing code, dial-out agent, device list, revoke) is implemented for macOS. It is off unless `RDG_DEVICE_REGISTRY_ENABLED=true`.
 - Live on two Macs of the owner: the first since 2026-12-02 (PWA 1.5.0), a second one with its own gateway since 2026-12-25 (PWA 1.6.0, gateway from `6a4f07f`, agent from `35be575`).
 - The launcher page is redesigned in release 1.6.0 (`docs/07_UI_UX.md`, "Launcher and preferences"). It runs on the second Mac since 2026-12-25 (web build `075f18e46c7c46c7`).
+- Device load (CPU, GPU, RAM, SSD) on the registered-device cards: in source since 2026-12-25, not in use on any site. It needs the registry mode, a new gateway and a rebuilt agent on each Mac.
+- Load of the gateway's own Linux host on the local device card (`HostMetrics.java`, `RDG_HOST_METRICS_ENABLED`, default off, set through `compose.linux-host.yaml`): in source and live on the Ubuntu guest since 2026-12-25 (`62ef12a`). For a host that is also the desktop, such as the Ubuntu guest; GPU shows N/A.
+- `localDevice.targetOS` in the device file may be `macOS` or `Linux`, and the page names the gateway's computer by it. The Ubuntu guest's file says `Linux`; gateways up to `62ef12a` refuse that, so a rollback restores the file together with the image.
 - Optional owner setup and remembered browsers: see `docs/18_OWNER_SETUP_AND_TRUSTED_DEVICES.md`.
-- **NOT VERIFIED:** a real desktop session opened from the 1.6.0 launcher, keyboard input effect, clipboard over the dial-out link, a real reboot with autostart, Safari and iOS, a second network, Cloudflare Free plan limits.
+- The owner confirmed a normal desktop session on the Ubuntu guest with 1.6.0 on 2026-12-25 (no detailed checks recorded).
+- **NOT VERIFIED:** keyboard input effect, clipboard over the dial-out link, a real reboot with autostart, Safari and iOS, a second network, Cloudflare Free plan limits.
 - **Not started:** Linux agent, Windows agent, signed installer and hardening (M3 to M5).
 - CI: `.github/workflows/ci.yml` runs the tests and the build on push and pull request. It does not run artifact, browser or device checks. See the Actions tab for results.
 
@@ -33,6 +37,8 @@ The slow-viewer receipt (2026-12-25) runs on the second Mac's gateway since the 
 - Trusted-device store: a denied check rolls back the deletion of expired records, so turning the clock back could make one valid again.
 - `contracts/openapi.yaml` and `docs/04` do not describe the anonymous records or `deviceId` in `/api/history`; `docs/08` does.
 - `test:browser` failed once on 2026-12-25 at "Generic offline page", while six suites ran at the same time. Cause unknown. The check now waits up to 5 s for the page and reports which page was shown; since then it passed in every run, also under that load.
+- `DeviceSessionGatewayTest` can time out in `Device.connect` on a busy machine. Cause: the test's fake device sends its `proof` while its `hello` send is still pending, the JDK WebSocket refuses it (`Send pending`), and the fixture ignores that error. Reproduced on 2026-12-25 with the code of `main` (5 of 839 handshakes) and of the load-number branch (2 of 1121). The fixture is not fixed yet; the real agent does not use this code.
+- Run `RealAgentDialTest` (`RDG_AGENT_BINARY`) on its own: in one JVM with the gateway tests it starts the JDK HTTP client before they allow the `Host` header, and they fail.
 
 ## Code map
 | Path | What is there |
@@ -48,9 +54,9 @@ The slow-viewer receipt (2026-12-25) runs on the second Mac's gateway since the 
 | `gateway/src/main/java/com/rdg/` | Gateway. `Main` wires routes; `AccessVerifier` and `GatewayFilter` authenticate; `Sessions` owns intents and session lifetime |
 | same, `DesktopEndpoint`, `GuacdConnector`, `InputPolicy` | VNC path |
 | same, `Agent*` | Host agent relay and message validation |
-| same, `Device*` | Pairing, device registry, dial-in connections |
+| same, `Device*` | Pairing, device registry, dial-in connections, load numbers (`DeviceMetrics`) |
 | same, `TrustedDevice*`, `DesktopCredentialStore` | Remembered browsers and stored VNC credential |
-| `agent/macos/Sources/` | Swift agent. `Dialer` is the dial-out mode in use; `Server` and `Token` are the listener mode, which the current deployment no longer uses |
+| `agent/macos/Sources/` | Swift agent. `Metrics` reads the load numbers. `Dialer` is the dial-out mode in use; `Server` and `Token` are the listener mode, which the current deployment no longer uses |
 | `deployment/` | Images, compose overlays, package locks |
 | `scripts/`, `qa/` | Build, verification and browser checks; `qa/implementation/` holds dated evidence |
 | `reference/`, `prototype/`, `spike/` | Design references and experiments, not production code |
@@ -85,4 +91,4 @@ Browser checks are not in CI: `npm run test:browser`, `test:agent-browser`, `tes
 - `qa/acceptance-matrix.csv` does not include later observations.
 - `AI_AGENT_TASK_PROMPT.md` was written before the app existed.
 - `docs/01` to `docs/11` began as that specification. Some have been updated with the code (for example `docs/08`); 02, 04, 05, 10 and 11 have not changed since 2026-10-02, and 01 only in its page-zoom rule.
-- `AGENTS.md` requires a signed Access JWT on every protected API and WebSocket upgrade. The trusted-browser mode and the `/agent/*` bypass are owner-approved exceptions recorded in `docs/18` and `docs/20`. They do not permit further exceptions.
+- `AGENTS.md` requires a signed Access JWT on every protected API and WebSocket upgrade. The trusted-browser mode and the `/agent/*` bypass are owner-approved exceptions recorded in `docs/18` and `docs/20`. They do not permit further exceptions. On `remote.yapweijun1996.com` the bypass was removed on 2026-12-25. Owner rule: a site shows a computer's load only if that site can also open its desktop.
