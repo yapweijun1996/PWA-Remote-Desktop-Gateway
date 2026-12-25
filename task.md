@@ -9,9 +9,6 @@ State of `main` at this point: M0–M2 of the multi-device mode are implemented,
 | D5b | Schedule a Windows agent (M4)? | Large work: it does not exist yet. A code-signing certificate is a further yearly cost. Lock screen and UAC need a service design |
 | D6 | Personal devices only, or company devices too? | AGENTS.md does not authorize company-device enrollment |
 
-## Waiting to be merged (added 2026-12-25)
-- `fix/gateway-deadlock-and-cancel` (`2d6f5e6`): a gateway deadlock with two Macs in session, `alive` receipts that pause when the clock is set back, and a session cancelled while connecting. Checked on loopback with stand-in devices only, according to its commit. On 2026-12-25 it was only on the owner's Mac, not on GitHub, not merged and not deployed. Needed before one gateway serves two dial-out Macs.
-
 ## Next work (suggested order)
 1. **Mac installer (.dmg), smallest useful version (M5, unsigned first)**
    - Acceptance: download, drag to Applications, first launch shows a small window for the gateway address and pairing code (no terminal), the app registers its own login autostart, and a permissions screen shows granted / not granted with a button that opens the right System Settings page.
