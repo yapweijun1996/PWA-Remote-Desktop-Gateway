@@ -1,7 +1,7 @@
 {
   "status": "PASS",
   "browser": "153.0.8010.12",
-  "build": "075f18e46c7c46c7",
+  "build": "a54be621bd0bc2da",
   "fixture": true,
   "realMac": false,
   "realAgent": false,
@@ -20,7 +20,7 @@
       "test": "Real H.264 over the gateway relay is decoded and drawn; first frame sets CONNECTED; bitrate follows the picture mode",
       "status": "PASS",
       "level": "LOCAL_AGENT_FIXTURE",
-      "colors": 321,
+      "colors": 332,
       "size": "640x360"
     },
     {
@@ -32,7 +32,7 @@
       "test": "A wheel/mouse flood stays under the gateway limits and the session survives",
       "status": "PASS",
       "level": "LOCAL_AGENT_FIXTURE",
-      "wheelPerSecond": 43.5,
+      "wheelPerSecond": 56.6,
       "movePerSecond": 56.6
     },
     {
