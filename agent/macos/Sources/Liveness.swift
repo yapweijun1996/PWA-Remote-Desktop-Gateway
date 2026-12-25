@@ -1,7 +1,8 @@
 import Foundation
 
 /// Inbound deadline for the dial-out link. The gateway sends nothing of its own while a device is idle, so the agent asks
-/// with a WebSocket ping (RFC 6455 obliges any server to answer, so no gateway change is needed) and expects something back.
+/// with a WebSocket ping (RFC 6455 obliges any server to answer) and expects something back. In a session a slow viewer can
+/// delay the pong past the deadline; the gateway's `alive` receipt covers that.
 /// The deadline counts from the oldest unanswered ping, not from the last message: a late timer (App Nap, sleep) delays the
 /// ping and therefore never condemns a healthy link. Pure logic with the time passed in, so a fake clock can drive it.
 struct Liveness {

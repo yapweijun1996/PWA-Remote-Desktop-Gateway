@@ -29,7 +29,7 @@ function accept(request, socket) {
   const key = createHash('sha1').update(request.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
   socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'
     + `Sec-WebSocket-Accept: ${key}\r\nSec-WebSocket-Protocol: rdg-device.v1\r\n\r\n`);
-  const state = { socket, silent: false, pings: 0, messages: [] };
+  const state = { socket, silent: false, holdPongs: false, pings: 0, messages: [] };
   connections.push(state); sockets.push(socket);
   let buffer = Buffer.alloc(0);
   socket.on('error', () => {});
@@ -42,7 +42,7 @@ function accept(request, socket) {
       const mask = buffer.subarray(2, 6);
       const payload = Buffer.from(buffer.subarray(6, 6 + length).map((byte, i) => byte ^ mask[i % 4]));
       buffer = buffer.subarray(6 + length);
-      if (opcode === 9) { state.pings++; socket.write(frame(10, payload)); continue; }
+      if (opcode === 9) { state.pings++; if (!state.holdPongs) socket.write(frame(10, payload)); continue; }
       if (opcode !== 1) continue;
       const message = JSON.parse(payload);
       state.messages.push(message.t);
@@ -71,6 +71,12 @@ try {
   await until(() => output.includes('stub session started'), 2000, 'session start');
   await sleep(3000);
   check(!output.includes('released'), 'healthy quiet session stays up');
+
+  // A slow viewer: pings wait behind undelivered video, and the gateway says on the free direction that it is reading.
+  first.holdPongs = true;
+  const held = first.pings;
+  for (let n = 0; n < 8; n++) { first.socket.write(text({ t: 'alive' })); await sleep(500); }
+  check(first.pings > held && connections.length === 1 && !output.includes('released'), 'delayed pongs with receipts from the gateway keep the session');
 
   first.silent = true;
   const dropped = Date.now();

@@ -11,7 +11,7 @@ A browser (PWA) remote desktop for the owner's Macs: vanilla JavaScript client, 
 - Two desktop backends: Apache Guacamole 1.6.0 with `guacd` (VNC), and a macOS host agent that streams H.264 through a validating gateway relay.
 - Multi-device mode (pairing code, dial-out agent, device list, revoke) is implemented for macOS. It is off unless `RDG_DEVICE_REGISTRY_ENABLED=true`.
 - Live on two Macs of the owner: the first since 2026-12-02 (PWA 1.5.0), a second one with its own gateway since 2026-12-25 (PWA 1.6.0, agent from `35be575`).
-- The launcher page is redesigned in release 1.6.0 (`docs/07_UI_UX.md`, "Launcher and preferences"). It runs on the second Mac since 2026-12-25 (web build `075f18e46c7c46c7`, image built from the working tree of branch `feat/launcher-layout`). The branch is not merged.
+- The launcher page is redesigned in release 1.6.0 (`docs/07_UI_UX.md`, "Launcher and preferences"). It runs on the second Mac since 2026-12-25 (web build `075f18e46c7c46c7`, the code of commit `b7ddf31`).
 - Optional owner setup and remembered browsers: see `docs/18_OWNER_SETUP_AND_TRUSTED_DEVICES.md`.
 - **NOT VERIFIED:** a real desktop session opened from the 1.6.0 launcher, keyboard input effect, clipboard over the dial-out link, a real reboot with autostart, Safari and iOS, a second network, Cloudflare Free plan limits.
 - **Not started:** Linux agent, Windows agent, signed installer and hardening (M3 to M5).
@@ -22,10 +22,13 @@ Open work and owner decisions: `task.md`.
 ## Known limits and open issues
 Fixes made on 2026-12-22 run only on the second Mac. There the owner opened its desktop from a browser through the agent; the fixes themselves were not tried one by one, and nothing was tried against a real `guacd`. They cover keyboard input (stuck V, long commits), `BLOCKED` for registered devices, the VNC input lock, the Mac agent liveness deadline, audit events and the trusted-device check. On the first Mac the agent fix needs a rebuilt agent, which needs Screen Recording and Accessibility granted again.
 
+The slow-viewer receipt (2026-12-25) is in source only. The second Mac's agent already has the 15 s deadline while its gateway does not send the receipt yet, so a slow viewer can still end a healthy session there.
+
 - After a gateway restart an open launcher page has no session any more, but keeps polling: registered devices show Unknown with the reason "The agent is not connected" until the page is reloaded (seen on 2026-12-25).
 - Soft-keyboard input is limited to 250 characters per second; a longer commit is rejected whole (`SOFT_TEXT_MAX_PER_SECOND` in `web/src/input.mjs`).
 - Under `BLOCKED`, only desktop sessions are refused. Pairing, device dial-in and listing still work; whether they should is an owner decision.
-- The Mac agent drops a link whose ping goes unanswered for 15 s, including a very congested one.
+- The Mac agent drops a link on which it hears nothing for 15 s after a ping. With a slow viewer the pong is late, so the gateway sends a receipt (`alive`) during a session; an agent with the deadline needs a gateway with the receipt. Reproduced and fixed on loopback only, with 2 to 4 MiB of buffering added to stand in for a tunnel; not measured through Cloudflare.
+- A viewer so slow that one browser write takes over 5 s is still disconnected by the gateway (seen on loopback at 500 kbit/s and below with a 4 Mbit/s stream); the Mac stays online.
 - A key repeat of a held Command+V is not intercepted (code reading, not tested).
 - Trusted-device store: a denied check rolls back the deletion of expired records, so turning the clock back could make one valid again.
 - `contracts/openapi.yaml` and `docs/04` do not describe the anonymous records or `deviceId` in `/api/history`; `docs/08` does.
