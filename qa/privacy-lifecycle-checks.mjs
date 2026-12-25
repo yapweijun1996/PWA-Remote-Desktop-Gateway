@@ -1,4 +1,4 @@
-import {openWorkspaceControls,endWorkspace} from './workspace-controls-helper.mjs';
+import {openWorkspaceControls,openConnectionSettings,endWorkspace} from './workspace-controls-helper.mjs';
 /** Delayed synthetic responses on the local API/Guacamole fixture; no real private payloads. */
 export async function checkPrivacyLifecycle({page,base,check,pass}) {
   const origin=new URL(base).origin;
@@ -9,13 +9,13 @@ export async function checkPrivacyLifecycle({page,base,check,pass}) {
   const routeEntries=[];
   const route=async(path,handler)=>{const url=origin+path;await page.route(url,handler);routeEntries.push([url,handler]);};
   const connect=async(expectedState='CONNECTED')=>{
-    if(!await page.locator('#prepare').isVisible())await page.locator('#deviceList article button').first().click();
+    if(!await page.locator('#prepare').isVisible())await page.locator('#deviceList .device-choice').first().check();
     await page.locator('#mode').selectOption('control');await page.locator('#consent').check();await page.locator('#clipboardConsent').check();
     await page.locator('#connect').click();await waitState(expectedState);
   };
   const diagnostics=async()=>{
     if(await page.locator('#workspace').isVisible()){
-      await openWorkspaceControls(page);await page.locator('#workspaceDiagnostics').click();
+      await openConnectionSettings(page);await page.locator('#workspaceDiagnostics').click();
     }else await page.locator('#diagnosticsBtn').click();
     await page.locator('#diagnosticsDialog').waitFor({state:'visible'});
   };

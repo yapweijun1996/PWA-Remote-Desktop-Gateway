@@ -1,10 +1,10 @@
 /** Native dialog focus boundary shared by the desktop drawer and mobile bottom sheet. */
-export function setupMobileControls({button,panel,closeButton,launcherSettings,workspaceSettings,fullscreen,getInput,beforeOpen,onOpen,onClose,window=globalThis.window,document=globalThis.document}) {
+export function setupMobileControls({button,panel,closeButton,workspaceSettings,fullscreen,getInput,beforeOpen,onOpen,onClose,window=globalThis.window,document=globalThis.document}) {
   const query=window.matchMedia('(max-width: 680px), (pointer: coarse)');
   let restoreFocus=true,resumeOnClose=true;
   const mobile=()=>query.matches;
   function layout(){
-    launcherSettings.open=!mobile();workspaceSettings.open=!mobile();
+    workspaceSettings.open=!mobile();
     fullscreen.hidden=/iPhone/.test(window.navigator?.userAgent??'')||typeof document.documentElement.requestFullscreen!=='function'||document.fullscreenEnabled!==true;
   }
   function close({restoreFocus:restore=true,resume=true}={}){

@@ -21,7 +21,7 @@ The schema fixes the six standard test keysyms: Command left/right `65511/65512`
 
 ## Password entry and encrypted storage
 
-The authenticated launcher asks for the Mac's Screen Sharing VNC password when `credentialSetupEnabled=true` and `credentialConfigured=false`. Submit uses same-origin `POST /api/desktop/credential`, the existing application session, exact Host/Origin and `X-RDG-CSRF`. The sole JSON field is `password`. Never paste a real value into a command, report, test fixture or source file.
+The authenticated launcher asks for the Mac's Screen Sharing VNC password when `credentialSetupEnabled=true` and `credentialConfigured=false`. When another listed device can already be opened, the form does not open by itself: it is in the menu of the gateway Mac's row (“Set up desktop access”, or “Change desktop password” once one is stored). The form names the Mac the password belongs to. Submit uses same-origin `POST /api/desktop/credential`, the existing application session, exact Host/Origin and `X-RDG-CSRF`. The sole JSON field is `password`. Never paste a real value into a command, report, test fixture or source file.
 
 The page clears the input before awaiting the response and on window blur, page hide, private-state clearing, logout, reinitialization and connection changes. Autofill is disabled; the application does not persist the password in local/session storage, render it back, log it or include it in a URL. Stored credentials are write-only. A successful response exposes capability flags and causes fresh initialization, not a password read-back or an automatic desktop connection. It confirms encrypted storage, not successful VNC authentication.
 
